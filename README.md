@@ -149,7 +149,7 @@ full guarantee and per-script details.
 
 | Script | Description |
 |---|---|
-| [New-TeamsChatRoom/](Teams/New-TeamsChatRoom/) | WinForms GUI that creates an empty private Team room or a named group chat with members invited from a custom JSON user list (Entra object IDs). Auto-installs Graph + MicrosoftTeams modules; Graph first with MicrosoftTeams fallback. Optional RSAT AD enrichment. |
+| [New-TeamsChatRoom/](Teams/New-TeamsChatRoom/) | WinForms GUI that creates an empty private Team room or a named group chat with members from JSON. **Add from list...** resolves SAM/email lines via RSAT AD into persisted `users.json`. Auto-installs Graph + MicrosoftTeams; Graph first with Teams-module fallback. |
 
 ## Prerequisites
 

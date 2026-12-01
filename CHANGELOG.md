@@ -2,6 +2,11 @@
 
 All notable changes to General Scripts are documented in this file.
 
+## [1.0.20] - 2026-12-01
+
+### Added
+- **Teams/New-TeamsChatRoom/** -- **Add from list...** paste/import panel (and Browse `.txt`) resolves bare SAM names, `DOMAIN\user`, email/UPN, or GUID lines through RSAT `Get-ADUser`, optionally fills Entra object ids via Graph when connected, merges into the picker, and persists `users.json`. JSON entries may omit `id` when `upn`/`samAccountName` is present; Graph binds by UPN in that case.
+
 ## [1.0.19] - 2026-12-01
 
 ### Changed

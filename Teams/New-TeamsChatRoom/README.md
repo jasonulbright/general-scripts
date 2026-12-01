@@ -17,7 +17,7 @@ On **Connect**, the script installs any missing modules from the PowerShell Gall
 | Graph delegated scopes | `User.Read`, `Chat.Create`, `Team.Create` only. These do **not** require admin consent by default; your tenant’s user-consent policy can still block them. |
 | MicrosoftTeams auth | Separate `Connect-MicrosoftTeams` login when Graph is down or a Graph create fails. |
 | Entra / Teams rights | Signed-in account must be allowed to create chats/Teams in the tenant (some orgs disable Team creation for standard users). |
-| RSAT Active Directory (optional) | `ActiveDirectory` module. When present, missing `displayName` / `upn` values are filled from `Get-ADUser`. Use `-SkipAdEnrichment` to turn this off. |
+| RSAT Active Directory | `ActiveDirectory` module (RSAT). Required for **Add from list...** / `.txt` SAM→user resolution via `Get-ADUser`. Also used to fill missing names on JSON load unless `-SkipAdEnrichment`. |
 
 ### Does Graph need more than a standard user?
 
@@ -50,14 +50,28 @@ powershell.exe -NoProfile -STA -File .\New-TeamsChatRoom.ps1 -UsersJsonPath .\us
 powershell.exe -NoProfile -STA -File .\New-TeamsChatRoom.ps1 -UsersJsonPath .\users.json -SkipAdEnrichment -SkipModuleInstall
 ```
 
-1. **Connect** installs missing modules (unless skipped), then signs in to Graph and MicrosoftTeams (either or both).
-2. **Browse...** loads a users JSON file into the picker (or place `users.json` next to the script; it loads automatically).
-3. Enter a **Room name / topic**.
-4. Choose **Empty room** or **Invite selected users**, check people if inviting, then **Create room**.
+1. **Connect** installs missing modules (unless skipped), then signs in to Graph and MicrosoftTeams (either or both). Connecting first lets **Add from list...** fill Entra object ids from UPN.
+2. **Browse...** loads a users JSON file, or a plain `.txt` identity list (one SAM/email per line) that is resolved through AD and saved to `users.json`.
+3. **Add from list...** opens a paste panel (one identity per line). Resolve through AD, merge into the picker, and persist JSON.
+4. Enter a **Room name / topic**.
+5. Choose **Empty room** or **Invite selected users**, check people if inviting, then **Create room**.
+
+## Add from list (SAM / email → JSON)
+
+If you only have lines like `u29999std` (no `DOMAIN\`), emails, or `CONTOSO\u29999std`:
+
+1. Prefer **Connect** first (so Entra ids can be looked up by UPN).
+2. Click **Add from list...**, paste one identity per line (or **Load .txt...**).
+3. **Resolve and add** runs `Get-ADUser`, maps display name / UPN / mail / SAM, then (when Graph is connected) resolves the Entra object id by UPN.
+4. Results are merged into the picker and written to `users.json` beside the script (or the path already shown).
+
+Accepted line forms: `u29999std`, `DOMAIN\u29999std`, `user@contoso.com`, or a GUID. Blank lines and `#` comments are ignored.
+
+On-prem `ObjectGUID` is **not** the Entra object id. Graph chat membership uses the Entra id when known, otherwise the UPN in the Graph bind URL.
 
 ## Users JSON
 
-Copy `users.sample.json` to `users.json` and replace the placeholder GUIDs with real Entra object IDs.
+Copy `users.sample.json` to `users.json`, or build it with **Add from list...**.
 
 Top-level array:
 
@@ -86,17 +100,18 @@ Or wrap the list:
 
 | Field | Required | Notes |
 |---|---|---|
-| `id` | Yes | Entra user object ID (GUID). Also accepted as `objectId` / `userId`. |
-| `displayName` | No | Shown in the picker. Falls back to UPN, then id. |
-| `upn` | Strongly recommended | Required for MicrosoftTeams fallback when Graph cannot resolve the user. |
-| `mail` | No | Used as UPN fallback for Teams module adds. |
-| `samAccountName` | No | Used for optional AD enrichment. |
+| `id` | Preferred | Entra user object ID (GUID). Optional if `upn` / `samAccountName` / `mail` is present. |
+| `displayName` | No | Shown in the picker. Falls back to UPN, SAM, then id. |
+| `upn` | Strongly recommended | Used for Graph binds when id is missing, and for MicrosoftTeams `Add-TeamUser`. |
+| `mail` | No | UPN fallback. |
+| `samAccountName` | No | AD enrichment / import source. |
 | `role` | No | Graph chat: `owner` (default) or `guest`. Teams fallback: `owner` → Owner, otherwise Member. |
 
 ## Behavior
 
 - **Empty room** — private Team, signed-in user as owner, no other members. Graph first (`New-MgTeam`); on failure, `New-Team`.
 - **Invite selected users** — Graph group chat with topic (`New-MgChat`). If that fails or Graph is offline, fallback creates a **private Team** and `Add-TeamUser` for each selected person (needs UPN).
+- **Add from list...** / Browse `.txt` — AD batch resolve into the picker + `users.json`.
 - Filter box narrows the list; **Select visible** / **Clear selection** change the checked set.
 - Status lines go to the log panel at the bottom.
 
