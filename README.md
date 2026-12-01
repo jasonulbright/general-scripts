@@ -16,6 +16,7 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | [HyperV/](HyperV/) | Tools that look inside a Hyper-V virtual machine from the host. |
 | [MECM/](MECM/) | Configuration Manager (ConfigMgr) scripts: applications, baselines, collections, OSD, client tools. |
 | [Office/](Office/) | Tools for Microsoft Office files. |
+| [Teams/](Teams/) | Tools for Microsoft Teams. |
 | [Registry/](Registry/) | Tools that search, clean or build registry data. |
 | [native-installers/](native-installers/) | Read-only metadata readers for Windows installer formats. |
 | [CHANGELOG.md](CHANGELOG.md) | History of the changes, newest first. |
@@ -144,6 +145,12 @@ full guarantee and per-script details.
 |---|---|
 | [Sign-ExcelMacros/](Office/Sign-ExcelMacros/) | WPF drag-and-drop tool that signs the VBA projects in Excel macro files (.xlsm, .xlsb, .xltm, .xlam, .xls, .xlt, .xla) with a code-signing certificate from the user's store. Recursive folder scan skips files without macros. Prompts to import a .pfx when no signing certificate exists, or to choose when several do. Requires the Microsoft Office SIP. |
 
+## Teams
+
+| Script | Description |
+|---|---|
+| [New-TeamsChatRoom/](Teams/New-TeamsChatRoom/) | WinForms GUI that creates an empty private Team room or a named group chat with members invited from a custom JSON user list (Entra object IDs). Optional RSAT AD enrichment for display names. Uses Microsoft Graph (`New-MgTeam` / `New-MgChat`). |
+
 ## Prerequisites
 
 | Requirement | Details |
@@ -151,6 +158,7 @@ full guarantee and per-script details.
 | **PowerShell** | 5.1+ |
 | **MECM scripts** | ConfigurationManager module (MECM console installed) where noted |
 | **Office/Sign-ExcelMacros** | Microsoft Office Subject Interface Packages (SIP) registered for the PowerShell bitness |
+| **Teams/New-TeamsChatRoom** | Microsoft.Graph PowerShell modules; delegated Graph consent for chat/team create; optional RSAT ActiveDirectory |
 
 ## License
 

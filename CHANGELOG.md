@@ -2,6 +2,11 @@
 
 All notable changes to General Scripts are documented in this file.
 
+## [1.0.18] - 2026-12-01
+
+### Added
+- **Teams/New-TeamsChatRoom/** -- WinForms GUI to create Microsoft Teams chat rooms from a custom JSON user list (Entra object IDs). Empty room creates a private Team with only you as owner (`New-MgTeam`); invite mode creates a named group chat and adds the checked users (`New-MgChat`). Searchable multi-select picker, optional RSAT ActiveDirectory name/UPN enrichment, sample `users.sample.json`, and README covering Graph modules, delegated scopes, and JSON shape.
+
 ## [1.0.17] - 2026-11-25
 
 ### Added
