@@ -14,6 +14,8 @@
     Add-TeamUser). Missing modules are installed from PSGallery for CurrentUser
     unless -SkipModuleInstall is set. Optionally enriches display names from
     on-premises Active Directory when the RSAT ActiveDirectory module is present.
+    "Add from list..." resolves SAM/email lines through AD (and Entra ids through
+    Graph when connected) and appends them to the persisted users JSON.
 
 .PARAMETER UsersJsonPath
     Path to the JSON file that seeds the user picker. Defaults to users.json beside
@@ -135,20 +137,242 @@ function Test-GuidString {
 }
 
 function Get-UserBindUri {
-    param([Parameter(Mandatory)][string]$UserId)
-    return "https://graph.microsoft.com/v1.0/users('$UserId')"
+    param([Parameter(Mandatory)][string]$UserIdOrUpn)
+    $escaped = $UserIdOrUpn.Replace("'", "''")
+    return "https://graph.microsoft.com/v1.0/users('$escaped')"
+}
+
+function Get-UserKey {
+    param([Parameter(Mandatory)]$User)
+    if ($User.Id) { return [string]$User.Id }
+    if ($User.Upn) { return [string]$User.Upn }
+    if ($User.SamAccountName) { return [string]$User.SamAccountName }
+    throw 'User entry has no id, upn, or samAccountName.'
+}
+
+function Get-UserBindTarget {
+    param([Parameter(Mandatory)]$User)
+    if ($User.Id -and (Test-GuidString -Value $User.Id)) {
+        return [string]$User.Id
+    }
+    if ($User.Upn) { return [string]$User.Upn }
+    if ($User.Mail) { return [string]$User.Mail }
+    if ($User.Id) { return [string]$User.Id }
+    throw ("No Graph bind target for '{0}'." -f $User.DisplayName)
 }
 
 function New-ConversationMember {
     param(
-        [Parameter(Mandatory)][string]$UserId,
+        [Parameter(Mandatory)][string]$UserIdOrUpn,
         [string[]]$Roles = @('owner')
     )
 
     return @{
         '@odata.type'      = '#microsoft.graph.aadUserConversationMember'
         roles              = @($Roles)
-        'user@odata.bind'  = (Get-UserBindUri -UserId $UserId)
+        'user@odata.bind'  = (Get-UserBindUri -UserIdOrUpn $UserIdOrUpn)
+    }
+}
+
+function Initialize-ActiveDirectoryModule {
+    if (-not (Get-Module -ListAvailable -Name ActiveDirectory)) {
+        throw 'RSAT ActiveDirectory module is not installed. Install "RSAT: Active Directory Domain Services and Lightweight Directory Services Tools".'
+    }
+    Import-Module ActiveDirectory -ErrorAction Stop
+}
+
+function ConvertTo-NormalizedIdentityToken {
+    param([Parameter(Mandatory)][string]$RawLine)
+
+    $line = $RawLine.Trim()
+    if (-not $line) { return $null }
+    if ($line.StartsWith('#')) { return $null }
+
+    # DOMAIN\sam, .\sam, contoso/sam
+    if ($line -match '^[^\s@]+[\\/]([^\s@]+)$') {
+        return [pscustomobject]@{ Kind = 'Sam'; Value = $Matches[1] }
+    }
+
+    if (Test-GuidString -Value $line) {
+        return [pscustomobject]@{ Kind = 'Guid'; Value = $line }
+    }
+
+    if ($line -match '@') {
+        return [pscustomobject]@{ Kind = 'UpnOrMail'; Value = $line }
+    }
+
+    return [pscustomobject]@{ Kind = 'Sam'; Value = $line }
+}
+
+function Resolve-AdUserFromToken {
+    param([Parameter(Mandatory)]$Token)
+
+    Initialize-ActiveDirectoryModule
+    $props = @('DisplayName', 'UserPrincipalName', 'Mail', 'SamAccountName', 'ObjectGUID', 'Enabled')
+
+    $adUser = $null
+    switch ($Token.Kind) {
+        'Sam' {
+            $adUser = Get-ADUser -Identity $Token.Value -Properties $props -ErrorAction SilentlyContinue
+            if ($null -eq $adUser) {
+                $escaped = $Token.Value.Replace("'", "''")
+                $adUser = Get-ADUser -Filter "SamAccountName -eq '$escaped'" -Properties $props -ErrorAction SilentlyContinue |
+                    Select-Object -First 1
+            }
+        }
+        'UpnOrMail' {
+            $escaped = $Token.Value.Replace("'", "''")
+            $adUser = Get-ADUser -Filter "UserPrincipalName -eq '$escaped' -or Mail -eq '$escaped'" -Properties $props -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+        }
+        'Guid' {
+            $adUser = Get-ADUser -Identity $Token.Value -Properties $props -ErrorAction SilentlyContinue
+        }
+    }
+
+    if ($null -eq $adUser) {
+        throw ("AD user not found for '{0}'." -f $Token.Value)
+    }
+
+    return $adUser
+}
+
+function Resolve-EntraIdByUpn {
+    param([Parameter(Mandatory)][string]$Upn)
+
+    if (-not $script:GraphReady) {
+        return $null
+    }
+
+    try {
+        $raw = Invoke-MgGraphRequest -Method GET -Uri ("https://graph.microsoft.com/v1.0/users/{0}?`$select=id,userPrincipalName,displayName,mail" -f [uri]::EscapeDataString($Upn)) -ErrorAction Stop
+        if ($raw -is [hashtable]) { $raw = [pscustomobject]$raw }
+        if ($raw.id) {
+            return [pscustomobject]@{
+                Id          = [string]$raw.id
+                Upn         = [string]$raw.userPrincipalName
+                DisplayName = [string]$raw.displayName
+                Mail        = [string]$raw.mail
+            }
+        }
+    }
+    catch {
+        Write-UiLog ("Entra lookup failed for {0}: {1}" -f $Upn, $_.Exception.Message) -Level Warn
+    }
+    return $null
+}
+
+function ConvertFrom-AdUserToPickerUser {
+    param(
+        [Parameter(Mandatory)]$AdUser,
+        [string]$Role = 'owner'
+    )
+
+    $upn = [string]$AdUser.UserPrincipalName
+    $mail = if ($AdUser.Mail) { [string]$AdUser.Mail } else { $null }
+    $displayName = if ($AdUser.DisplayName) { [string]$AdUser.DisplayName } else { $upn }
+    $sam = [string]$AdUser.SamAccountName
+
+    $entraId = $null
+    if ($upn) {
+        $entra = Resolve-EntraIdByUpn -Upn $upn
+        if ($null -ne $entra -and $entra.Id) {
+            $entraId = $entra.Id
+            if ($entra.DisplayName) { $displayName = $entra.DisplayName }
+            if ($entra.Upn) { $upn = $entra.Upn }
+            if ($entra.Mail) { $mail = $entra.Mail }
+        }
+    }
+
+    # Prefer Entra object ID for Graph chat binds. On-prem ObjectGUID is not the Entra id.
+    if (-not $entraId) {
+        Write-UiLog ("No Entra object id yet for {0}; JSON will keep UPN and Graph can bind by UPN." -f $sam) -Level Warn
+    }
+
+    return [pscustomobject]@{
+        Id             = $entraId
+        DisplayName    = $displayName
+        Upn            = $upn
+        Mail           = $mail
+        SamAccountName = $sam
+        Role           = $Role.ToLowerInvariant()
+    }
+}
+
+function Get-DefaultUsersJsonPath {
+    if ($script:txtUsersPath -and $script:txtUsersPath.Text.Trim()) {
+        return $script:txtUsersPath.Text.Trim()
+    }
+    if ($UsersJsonPath) {
+        return $UsersJsonPath
+    }
+    return (Join-Path $PSScriptRoot 'users.json')
+}
+
+function Save-UsersJsonFile {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Users
+    )
+
+    $export = foreach ($user in $Users) {
+        $row = [ordered]@{}
+        if ($user.Id) { $row['id'] = [string]$user.Id }
+        if ($user.DisplayName) { $row['displayName'] = [string]$user.DisplayName }
+        if ($user.Upn) { $row['upn'] = [string]$user.Upn }
+        if ($user.Mail) { $row['mail'] = [string]$user.Mail }
+        if ($user.SamAccountName) { $row['samAccountName'] = [string]$user.SamAccountName }
+        if ($user.Role -and $user.Role -ne 'owner') { $row['role'] = [string]$user.Role }
+        [pscustomobject]$row
+    }
+
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+
+    $json = ConvertTo-Json -InputObject @($export) -Depth 4
+    # Windows PowerShell 5.1 unwraps a single-element array to an object.
+    if (@($export).Count -eq 1 -and $json -notmatch '^\s*\[') {
+        $json = '[' + $json + ']'
+    }
+    Set-Content -LiteralPath $Path -Value $json -Encoding UTF8
+}
+
+function Import-IdentityLines {
+    param(
+        [Parameter(Mandatory)][string]$Text,
+        [string]$Role = 'owner'
+    )
+
+    $lines = $Text -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+    if ($lines.Count -eq 0) {
+        throw 'Paste or load at least one SAM account name, email/UPN, or GUID per line.'
+    }
+
+    Initialize-ActiveDirectoryModule
+
+    $resolved = [System.Collections.Generic.List[object]]::new()
+    $failures = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($line in $lines) {
+        try {
+            $token = ConvertTo-NormalizedIdentityToken -RawLine $line
+            if ($null -eq $token) { continue }
+            $adUser = Resolve-AdUserFromToken -Token $token
+            $pickerUser = ConvertFrom-AdUserToPickerUser -AdUser $adUser -Role $Role
+            $resolved.Add($pickerUser)
+            Write-UiLog ("Resolved {0} -> {1}" -f $line, (Get-UserLabel -User $pickerUser)) -Level Success
+        }
+        catch {
+            $failures.Add(('{0}: {1}' -f $line, $_.Exception.Message))
+            Write-UiLog ("Failed to resolve '{0}': {1}" -f $line, $_.Exception.Message) -Level Warn
+        }
+    }
+
+    return [pscustomobject]@{
+        Users    = $resolved.ToArray()
+        Failures = $failures.ToArray()
     }
 }
 
@@ -343,10 +567,6 @@ function ConvertTo-PickerUser {
         }
     }
 
-    if (-not (Test-GuidString -Value $id)) {
-        throw "Each JSON user requires a GUID 'id' (Entra object ID). Bad entry: $($InputObject | ConvertTo-Json -Compress)"
-    }
-
     $displayName = $null
     foreach ($prop in @('displayName', 'DisplayName', 'name', 'Name')) {
         if ($null -ne $InputObject.PSObject.Properties[$prop] -and $InputObject.$prop) {
@@ -391,13 +611,24 @@ function ConvertTo-PickerUser {
         $role = 'owner'
     }
 
+    $idTrimmed = if ($id) { $id.Trim() } else { $null }
+    if ($idTrimmed -and -not (Test-GuidString -Value $idTrimmed)) {
+        # Non-GUID id values are treated as SAM tokens for later AD resolution.
+        if (-not $sam) { $sam = $idTrimmed }
+        $idTrimmed = $null
+    }
+
+    if (-not $idTrimmed -and -not $upn -and -not $sam -and -not $mail) {
+        throw "Each JSON user needs an Entra 'id' GUID, upn, mail, or samAccountName. Bad entry: $($InputObject | ConvertTo-Json -Compress)"
+    }
+
     return [pscustomobject]@{
-        Id           = $id.Trim()
-        DisplayName  = if ($displayName) { $displayName.Trim() } else { $null }
-        Upn          = if ($upn) { $upn.Trim() } else { $null }
-        Mail         = if ($mail) { $mail.Trim() } else { $null }
+        Id             = $idTrimmed
+        DisplayName    = if ($displayName) { $displayName.Trim() } else { $null }
+        Upn            = if ($upn) { $upn.Trim() } else { $null }
+        Mail           = if ($mail) { $mail.Trim() } else { $null }
         SamAccountName = if ($sam) { $sam.Trim() } else { $null }
-        Role         = $role.ToLowerInvariant()
+        Role           = $role.ToLowerInvariant()
     }
 }
 
@@ -483,7 +714,7 @@ function Import-UsersJsonFile {
             }
         }
         if (-not $user.DisplayName) {
-            $user.DisplayName = if ($user.Upn) { $user.Upn } else { $user.Id }
+            $user.DisplayName = if ($user.Upn) { $user.Upn } elseif ($user.SamAccountName) { $user.SamAccountName } else { $user.Id }
         }
         $list.Add($user)
     }
@@ -493,8 +724,9 @@ function Import-UsersJsonFile {
 
 function Get-UserLabel {
     param([Parameter(Mandatory)]$User)
-    $secondary = if ($User.Upn) { $User.Upn } elseif ($User.Mail) { $User.Mail } else { $User.Id }
-    return '{0}  <{1}>' -f $User.DisplayName, $secondary
+    $name = if ($User.DisplayName) { $User.DisplayName } elseif ($User.SamAccountName) { $User.SamAccountName } else { 'User' }
+    $secondary = if ($User.Upn) { $User.Upn } elseif ($User.Mail) { $User.Mail } elseif ($User.SamAccountName) { $User.SamAccountName } else { $User.Id }
+    return '{0}  <{1}>' -f $name, $secondary
 }
 
 function Resolve-InviteeUpn {
@@ -540,7 +772,7 @@ function New-EmptyRoomViaGraph {
     }
 
     $members = @(
-        (New-ConversationMember -UserId $script:CurrentUserId -Roles @('owner'))
+        (New-ConversationMember -UserIdOrUpn $script:CurrentUserId -Roles @('owner'))
     )
 
     $params = @{
@@ -666,12 +898,14 @@ function New-GroupChatViaGraph {
     }
 
     $memberMap = @{}
-    $memberMap[$script:CurrentUserId] = (New-ConversationMember -UserId $script:CurrentUserId -Roles @('owner'))
+    $memberMap[$script:CurrentUserId] = (New-ConversationMember -UserIdOrUpn $script:CurrentUserId -Roles @('owner'))
 
     foreach ($user in $Invitees) {
-        if ($user.Id -eq $script:CurrentUserId) { continue }
+        $bindTarget = Get-UserBindTarget -User $user
+        if ($script:CurrentUserId -and ($bindTarget -eq $script:CurrentUserId)) { continue }
+        if ($script:CurrentUserUpn -and ($bindTarget -eq $script:CurrentUserUpn)) { continue }
         $roles = if ($user.Role -eq 'guest') { @('guest') } else { @('owner') }
-        $memberMap[$user.Id] = (New-ConversationMember -UserId $user.Id -Roles $roles)
+        $memberMap[$bindTarget] = (New-ConversationMember -UserIdOrUpn $bindTarget -Roles $roles)
     }
 
     if ($memberMap.Count -lt 2) {
@@ -822,8 +1056,9 @@ function Refresh-UserList {
 
             $label = Get-UserLabel -User $user
             [void]$script:lstUsers.Items.Add($label)
-            $script:ListIndexToId[$visibleIndex] = $user.Id
-            if ($script:CheckedIds.Contains($user.Id)) {
+            $key = Get-UserKey -User $user
+            $script:ListIndexToId[$visibleIndex] = $key
+            if ($script:CheckedIds.Contains($key)) {
                 $script:lstUsers.SetItemChecked($visibleIndex, $true)
             }
             $visibleIndex++
@@ -869,11 +1104,167 @@ function Get-SelectedInvitees {
     Sync-CheckedFromVisibleList
     $selected = @()
     foreach ($user in $script:AllUsers) {
-        if ($script:CheckedIds.Contains($user.Id)) {
+        $key = Get-UserKey -User $user
+        if ($script:CheckedIds.Contains($key)) {
             $selected += $user
         }
     }
     return $selected
+}
+
+function Merge-ImportedUsersIntoPicker {
+    param(
+        [Parameter(Mandatory)][object[]]$Users,
+        [switch]$SelectImported
+    )
+
+    $added = 0
+    $updated = 0
+    foreach ($incoming in $Users) {
+        $incomingKey = Get-UserKey -User $incoming
+        $existing = $null
+        foreach ($current in $script:AllUsers) {
+            $currentKey = Get-UserKey -User $current
+            $sameSam = $incoming.SamAccountName -and $current.SamAccountName -and ($incoming.SamAccountName -eq $current.SamAccountName)
+            $sameUpn = $incoming.Upn -and $current.Upn -and ($incoming.Upn -eq $current.Upn)
+            if (($currentKey -eq $incomingKey) -or $sameSam -or $sameUpn) {
+                $existing = $current
+                break
+            }
+        }
+
+        if ($null -eq $existing) {
+            $script:AllUsers.Add($incoming)
+            $added++
+            if ($SelectImported) {
+                [void]$script:CheckedIds.Add($incomingKey)
+            }
+        }
+        else {
+            if ($incoming.Id -and -not $existing.Id) { $existing.Id = $incoming.Id }
+            if ($incoming.DisplayName) { $existing.DisplayName = $incoming.DisplayName }
+            if ($incoming.Upn) { $existing.Upn = $incoming.Upn }
+            if ($incoming.Mail) { $existing.Mail = $incoming.Mail }
+            if ($incoming.SamAccountName) { $existing.SamAccountName = $incoming.SamAccountName }
+            if ($incoming.Role) { $existing.Role = $incoming.Role }
+            $updated++
+            if ($SelectImported) {
+                [void]$script:CheckedIds.Add((Get-UserKey -User $existing))
+            }
+        }
+    }
+
+    Refresh-UserList
+    return [pscustomobject]@{ Added = $added; Updated = $updated }
+}
+
+function Show-ImportUsersDialog {
+    param([System.Windows.Forms.Form]$Owner)
+
+    $dialog = New-Object System.Windows.Forms.Form
+    $dialog.Text = 'Add users from list'
+    $dialog.StartPosition = 'CenterParent'
+    $dialog.FormBorderStyle = 'FixedDialog'
+    $dialog.MaximizeBox = $false
+    $dialog.MinimizeBox = $false
+    $dialog.ClientSize = New-Object System.Drawing.Size(560, 420)
+    $dialog.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+    if ($Owner) { $dialog.Owner = $Owner }
+
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Text = "One identity per line: SAM (u29999std), DOMAIN\user, email/UPN, or GUID.`r`nResolved through RSAT ActiveDirectory, then Entra id via Graph when connected."
+    $lbl.Location = New-Object System.Drawing.Point(12, 12)
+    $lbl.Size = New-Object System.Drawing.Size(536, 40)
+    $dialog.Controls.Add($lbl)
+
+    $txt = New-Object System.Windows.Forms.TextBox
+    $txt.Location = New-Object System.Drawing.Point(12, 56)
+    $txt.Size = New-Object System.Drawing.Size(536, 280)
+    $txt.Multiline = $true
+    $txt.ScrollBars = 'Both'
+    $txt.AcceptsReturn = $true
+    $txt.WordWrap = $false
+    $txt.Font = New-Object System.Drawing.Font('Consolas', 10)
+    $dialog.Controls.Add($txt)
+
+    $btnLoadTxt = New-Object System.Windows.Forms.Button
+    $btnLoadTxt.Text = 'Load .txt...'
+    $btnLoadTxt.Location = New-Object System.Drawing.Point(12, 348)
+    $btnLoadTxt.Size = New-Object System.Drawing.Size(100, 28)
+    $dialog.Controls.Add($btnLoadTxt)
+
+    $chkSelect = New-Object System.Windows.Forms.CheckBox
+    $chkSelect.Text = 'Check imported users in picker'
+    $chkSelect.Location = New-Object System.Drawing.Point(130, 352)
+    $chkSelect.AutoSize = $true
+    $chkSelect.Checked = $true
+    $dialog.Controls.Add($chkSelect)
+
+    $btnOk = New-Object System.Windows.Forms.Button
+    $btnOk.Text = 'Resolve and add'
+    $btnOk.Location = New-Object System.Drawing.Point(340, 348)
+    $btnOk.Size = New-Object System.Drawing.Size(110, 28)
+    $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::None
+    $dialog.Controls.Add($btnOk)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = 'Cancel'
+    $btnCancel.Location = New-Object System.Drawing.Point(458, 348)
+    $btnCancel.Size = New-Object System.Drawing.Size(90, 28)
+    $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $dialog.Controls.Add($btnCancel)
+    $dialog.CancelButton = $btnCancel
+
+    $btnLoadTxt.Add_Click({
+        $ofd = New-Object System.Windows.Forms.OpenFileDialog
+        $ofd.Filter = 'Text files (*.txt)|*.txt|All files (*.*)|*.*'
+        $ofd.Title = 'Load identity list'
+        if ($ofd.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+            $txt.Text = Get-Content -LiteralPath $ofd.FileName -Raw -Encoding UTF8
+        }
+    }.GetNewClosure())
+
+    $btnOk.Add_Click({
+        try {
+            if ([string]::IsNullOrWhiteSpace($txt.Text)) {
+                Show-UiMessage -Text 'Paste at least one identity per line, or load a .txt file.' -Icon Warning
+                return
+            }
+
+            $btnOk.Enabled = $false
+            [System.Windows.Forms.Application]::DoEvents()
+
+            $result = Import-IdentityLines -Text $txt.Text
+            if ($result.Users.Count -eq 0) {
+                $detail = if ($result.Failures.Count) { ($result.Failures -join "`r`n") } else { 'No resolvable lines.' }
+                Show-UiMessage -Text ("No users were resolved.`r`n`r`n{0}" -f $detail) -Icon Warning
+                return
+            }
+
+            $merge = Merge-ImportedUsersIntoPicker -Users $result.Users -SelectImported:$chkSelect.Checked
+            $path = Get-DefaultUsersJsonPath
+            Save-UsersJsonFile -Path $path -Users @($script:AllUsers)
+            $script:txtUsersPath.Text = $path
+
+            $summary = "Added $($merge.Added), updated $($merge.Updated). Saved to:`r`n$path"
+            if ($result.Failures.Count -gt 0) {
+                $summary += "`r`n`r`nFailed ($($result.Failures.Count)):`r`n" + ($result.Failures -join "`r`n")
+            }
+            Write-UiLog $summary -Level Success
+            Show-UiMessage -Text $summary
+            $dialog.DialogResult = [System.Windows.Forms.DialogResult]::OK
+            $dialog.Close()
+        }
+        catch {
+            Write-UiLog $_.Exception.Message -Level Error
+            Show-UiMessage -Text $_.Exception.Message -Icon Error
+        }
+        finally {
+            $btnOk.Enabled = $true
+        }
+    }.GetNewClosure())
+
+    [void]$dialog.ShowDialog()
 }
 
 function Invoke-CreateRoom {
@@ -1005,15 +1396,21 @@ function Show-MainForm {
 
     $script:txtUsersPath = New-Object System.Windows.Forms.TextBox
     $script:txtUsersPath.Location = New-Object System.Drawing.Point(12, 250)
-    $script:txtUsersPath.Size = New-Object System.Drawing.Size(620, 23)
+    $script:txtUsersPath.Size = New-Object System.Drawing.Size(500, 23)
     $script:txtUsersPath.ReadOnly = $true
     $form.Controls.Add($script:txtUsersPath)
 
     $btnBrowse = New-Object System.Windows.Forms.Button
     $btnBrowse.Text = 'Browse...'
-    $btnBrowse.Location = New-Object System.Drawing.Point(640, 248)
-    $btnBrowse.Size = New-Object System.Drawing.Size(100, 28)
+    $btnBrowse.Location = New-Object System.Drawing.Point(520, 248)
+    $btnBrowse.Size = New-Object System.Drawing.Size(90, 28)
     $form.Controls.Add($btnBrowse)
+
+    $btnImport = New-Object System.Windows.Forms.Button
+    $btnImport.Text = 'Add from list...'
+    $btnImport.Location = New-Object System.Drawing.Point(618, 248)
+    $btnImport.Size = New-Object System.Drawing.Size(122, 28)
+    $form.Controls.Add($btnImport)
 
     $lblFilter = New-Object System.Windows.Forms.Label
     $lblFilter.Text = 'Filter'
@@ -1096,20 +1493,41 @@ function Show-MainForm {
 
     $btnBrowse.Add_Click({
         $dlg = New-Object System.Windows.Forms.OpenFileDialog
-        $dlg.Filter = 'JSON files (*.json)|*.json|All files (*.*)|*.*'
-        $dlg.Title = 'Select users JSON'
+        $dlg.Filter = 'JSON files (*.json)|*.json|Text files (*.txt)|*.txt|All files (*.*)|*.*'
+        $dlg.Title = 'Select users JSON or identity .txt'
         if ($script:txtUsersPath.Text) {
             $dlg.InitialDirectory = [System.IO.Path]::GetDirectoryName($script:txtUsersPath.Text)
         }
         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             try {
-                Load-UsersIntoUi -Path $dlg.FileName
+                if ([System.IO.Path]::GetExtension($dlg.FileName) -eq '.txt') {
+                    $raw = Get-Content -LiteralPath $dlg.FileName -Raw -Encoding UTF8
+                    $result = Import-IdentityLines -Text $raw
+                    if ($result.Users.Count -eq 0) {
+                        throw ("No users resolved from {0}" -f $dlg.FileName)
+                    }
+                    $merge = Merge-ImportedUsersIntoPicker -Users $result.Users -SelectImported
+                    $path = Get-DefaultUsersJsonPath
+                    Save-UsersJsonFile -Path $path -Users @($script:AllUsers)
+                    $script:txtUsersPath.Text = $path
+                    Write-UiLog ("Imported from txt: added {0}, updated {1}. Saved {2}" -f $merge.Added, $merge.Updated, $path) -Level Success
+                    if ($result.Failures.Count -gt 0) {
+                        Show-UiMessage -Text ("Imported with failures:`r`n" + ($result.Failures -join "`r`n")) -Icon Warning
+                    }
+                }
+                else {
+                    Load-UsersIntoUi -Path $dlg.FileName
+                }
             }
             catch {
                 Write-UiLog $_.Exception.Message -Level Error
                 Show-UiMessage -Text $_.Exception.Message -Icon Error
             }
         }
+    })
+
+    $btnImport.Add_Click({
+        Show-ImportUsersDialog -Owner $form
     })
 
     $script:txtFilter.Add_TextChanged({
@@ -1169,7 +1587,7 @@ function Show-MainForm {
         }
     }
     else {
-        Write-UiLog 'Load a users JSON file (see users.sample.json) to populate the picker.'
+        Write-UiLog 'Load users.json, Browse a file, or use Add from list... (SAM/email lines via AD).'
     }
 
     [void]$form.ShowDialog()
