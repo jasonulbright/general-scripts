@@ -2,6 +2,8 @@
 
 WinForms tool that creates Microsoft Teams chat rooms from a custom JSON user list. Choose an empty private Team (you only) or a named group chat that invites the users you check in the picker.
 
+![New Teams Chat Room main window](gui-mock.jpg)
+
 **Primary path:** Microsoft Graph — [`New-MgTeam`](https://learn.microsoft.com/powershell/module/microsoft.graph.teams/new-mgteam) / [`New-MgChat`](https://learn.microsoft.com/powershell/module/microsoft.graph.teams/new-mgchat).  
 **Fallback:** [`MicrosoftTeams`](https://learn.microsoft.com/microsoftteams/teams-powershell-overview) module — `New-Team` / `Add-TeamUser` (invite mode becomes a private Team with members, because that module has no group-chat cmdlet).
 
@@ -57,6 +59,8 @@ powershell.exe -NoProfile -STA -File .\New-TeamsChatRoom.ps1 -UsersJsonPath .\us
 5. Choose **Empty room** or **Invite selected users**, check people if inviting, then **Create room**.
 
 ## Add from list (SAM / email → JSON)
+
+![Add from list dialog](add-from-list-mock.jpg)
 
 If you only have lines like `u29999std` (no `DOMAIN\`), emails, or `CONTOSO\u29999std`:
 
@@ -121,6 +125,8 @@ Or wrap the list:
 Teams/New-TeamsChatRoom/
     New-TeamsChatRoom.ps1     # WinForms tool
     users.sample.json        # Example picker payload
+    gui-mock.jpg             # Main window mock
+    add-from-list-mock.jpg   # Add from list dialog mock
     README.md                # This file
 ```
 
