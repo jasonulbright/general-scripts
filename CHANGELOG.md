@@ -2,6 +2,11 @@
 
 All notable changes to General Scripts are documented in this file.
 
+## [1.0.19] - 2026-12-01
+
+### Changed
+- **Teams/New-TeamsChatRoom/** -- auto-installs missing `Microsoft.Graph.Authentication`, `Microsoft.Graph.Teams`, and `MicrosoftTeams` from PSGallery on Connect (`-SkipModuleInstall` to opt out). Tries Graph first, then falls back to `New-Team` / `Add-TeamUser`. Trimmed delegated scopes to `User.Read`, `Chat.Create`, `Team.Create` (no admin consent by default). README documents standard-user consent vs tenant policy.
+
 ## [1.0.18] - 2026-12-01
 
 ### Added

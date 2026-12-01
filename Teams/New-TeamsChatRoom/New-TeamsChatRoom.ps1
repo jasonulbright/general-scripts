@@ -9,9 +9,11 @@
       - an empty private Team (owner only), or
       - a named group chat that invites the selected users automatically.
 
-    Uses Microsoft Graph PowerShell (New-MgTeam / New-MgChat). Optionally enriches
-    display names from on-premises Active Directory when the RSAT ActiveDirectory
-    module is present.
+    Prefers Microsoft Graph (New-MgTeam / New-MgChat). If Graph is unavailable or a
+    create call fails, falls back to the MicrosoftTeams module (New-Team /
+    Add-TeamUser). Missing modules are installed from PSGallery for CurrentUser
+    unless -SkipModuleInstall is set. Optionally enriches display names from
+    on-premises Active Directory when the RSAT ActiveDirectory module is present.
 
 .PARAMETER UsersJsonPath
     Path to the JSON file that seeds the user picker. Defaults to users.json beside
@@ -19,6 +21,9 @@
 
 .PARAMETER SkipAdEnrichment
     Do not call Get-ADUser to fill missing display names / UPNs.
+
+.PARAMETER SkipModuleInstall
+    Do not auto-install Microsoft.Graph.* or MicrosoftTeams from the PowerShell Gallery.
 
 .EXAMPLE
     powershell.exe -NoProfile -STA -File .\New-TeamsChatRoom.ps1
@@ -30,7 +35,9 @@
 param(
     [string]$UsersJsonPath,
 
-    [switch]$SkipAdEnrichment
+    [switch]$SkipAdEnrichment,
+
+    [switch]$SkipModuleInstall
 )
 
 Set-StrictMode -Version Latest
@@ -44,18 +51,19 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 $script:AppTitle = 'New Teams Chat Room'
+# Delegated scopes that normally do not require admin consent (tenant policy still applies).
 $script:GraphScopes = @(
     'User.Read',
     'Chat.Create',
-    'Chat.ReadWrite',
-    'Team.Create',
-    'TeamMember.ReadWrite.All'
+    'Team.Create'
 )
 $script:AllUsers = [System.Collections.Generic.List[object]]::new()
 $script:CheckedIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $script:CurrentUserId = $null
 $script:CurrentUserUpn = $null
 $script:IsConnected = $false
+$script:GraphReady = $false
+$script:TeamsModuleReady = $false
 $script:ListIndexToId = @{}
 $script:txtLog = $null
 $script:txtFilter = $null
@@ -144,23 +152,81 @@ function New-ConversationMember {
     }
 }
 
-function Import-RequiredGraphModules {
-    $required = @(
+function Test-ModuleInstalled {
+    param([Parameter(Mandatory)][string]$Name)
+    return [bool](Get-Module -ListAvailable -Name $Name | Select-Object -First 1)
+}
+
+function Install-GalleryModule {
+    param(
+        [Parameter(Mandatory)][string]$Name
+    )
+
+    if (Test-ModuleInstalled -Name $Name) {
+        return
+    }
+
+    if ($SkipModuleInstall) {
+        throw "Required module '$Name' is not installed. Install it or omit -SkipModuleInstall."
+    }
+
+    Write-UiLog "Installing module '$Name' from PSGallery (CurrentUser)..."
+
+    if (-not (Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction SilentlyContinue)) {
+        Write-UiLog 'Installing NuGet package provider...'
+        Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser -ErrorAction Stop | Out-Null
+    }
+
+    $repo = Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue
+    if ($null -eq $repo) {
+        throw 'PSGallery repository is not registered. Register it, then retry.'
+    }
+
+    Install-Module -Name $Name -Scope CurrentUser -Force -AllowClobber -Confirm:$false -ErrorAction Stop
+    if (-not (Test-ModuleInstalled -Name $Name)) {
+        throw "Install-Module reported success but '$Name' is still not available."
+    }
+
+    Write-UiLog ("Installed '{0}'." -f $Name) -Level Success
+}
+
+function Initialize-TeamsChatRoomModules {
+    $graphModules = @(
         'Microsoft.Graph.Authentication',
         'Microsoft.Graph.Teams'
     )
 
-    foreach ($name in $required) {
-        $module = Get-Module -ListAvailable -Name $name | Select-Object -First 1
-        if (-not $module) {
-            throw "Required module '$name' is not installed. Install with: Install-Module Microsoft.Graph -Scope CurrentUser"
+    foreach ($name in $graphModules) {
+        try {
+            Install-GalleryModule -Name $name
+            Import-Module $name -ErrorAction Stop
         }
-        Import-Module $name -ErrorAction Stop
+        catch {
+            Write-UiLog ("Graph module '{0}' unavailable: {1}" -f $name, $_.Exception.Message) -Level Warn
+        }
+    }
+
+    try {
+        Install-GalleryModule -Name 'MicrosoftTeams'
+        Import-Module MicrosoftTeams -ErrorAction Stop
+    }
+    catch {
+        Write-UiLog ("MicrosoftTeams module unavailable: {0}" -f $_.Exception.Message) -Level Warn
+    }
+
+    $graphOk = (Test-ModuleInstalled -Name 'Microsoft.Graph.Authentication') -and (Test-ModuleInstalled -Name 'Microsoft.Graph.Teams')
+    $teamsOk = Test-ModuleInstalled -Name 'MicrosoftTeams'
+    if (-not $graphOk -and -not $teamsOk) {
+        throw 'Neither Microsoft Graph Teams modules nor MicrosoftTeams could be installed/imported.'
     }
 }
 
 function Connect-TeamsChatRoomGraph {
-    Import-RequiredGraphModules
+    $script:GraphReady = $false
+
+    if (-not (Get-Command Connect-MgGraph -ErrorAction SilentlyContinue)) {
+        throw 'Connect-MgGraph is not available.'
+    }
 
     $context = Get-MgContext -ErrorAction SilentlyContinue
     $missingScopes = @()
@@ -200,10 +266,70 @@ function Connect-TeamsChatRoomGraph {
 
     $script:CurrentUserId = $meId
     $script:CurrentUserUpn = $meUpn
-    $script:IsConnected = $true
+    $script:GraphReady = $true
 
-    Write-UiLog ("Signed in as {0} ({1})" -f $meName, $meUpn) -Level Success
+    Write-UiLog ("Graph signed in as {0} ({1})" -f $meName, $meUpn) -Level Success
     return $me
+}
+
+function Connect-TeamsChatRoomTeamsModule {
+    $script:TeamsModuleReady = $false
+
+    if (-not (Get-Command Connect-MicrosoftTeams -ErrorAction SilentlyContinue)) {
+        throw 'Connect-MicrosoftTeams is not available.'
+    }
+
+    Write-UiLog 'Connecting with MicrosoftTeams module...'
+    Connect-MicrosoftTeams -ErrorAction Stop | Out-Null
+    $script:TeamsModuleReady = $true
+
+    if (-not $script:CurrentUserUpn) {
+        try {
+            $tenant = Get-CsTenant -ErrorAction SilentlyContinue
+            if ($null -ne $tenant -and $null -ne $tenant.PSObject.Properties['DisplayName']) {
+                Write-UiLog ("MicrosoftTeams connected (tenant: {0})." -f $tenant.DisplayName) -Level Success
+            }
+            else {
+                Write-UiLog 'MicrosoftTeams connected.' -Level Success
+            }
+        }
+        catch {
+            Write-UiLog 'MicrosoftTeams connected.' -Level Success
+        }
+    }
+    else {
+        Write-UiLog ("MicrosoftTeams connected (account context: {0})." -f $script:CurrentUserUpn) -Level Success
+    }
+}
+
+function Connect-TeamsChatRoomSession {
+    Initialize-TeamsChatRoomModules
+
+    $script:GraphReady = $false
+    $script:TeamsModuleReady = $false
+    $errors = [System.Collections.Generic.List[string]]::new()
+
+    try {
+        Connect-TeamsChatRoomGraph | Out-Null
+    }
+    catch {
+        $errors.Add("Graph: $($_.Exception.Message)")
+        Write-UiLog ("Graph connect failed: {0}" -f $_.Exception.Message) -Level Warn
+    }
+
+    try {
+        Connect-TeamsChatRoomTeamsModule
+    }
+    catch {
+        $errors.Add("MicrosoftTeams: $($_.Exception.Message)")
+        Write-UiLog ("MicrosoftTeams connect failed: {0}" -f $_.Exception.Message) -Level Warn
+    }
+
+    if (-not $script:GraphReady -and -not $script:TeamsModuleReady) {
+        throw ("Could not connect with Graph or MicrosoftTeams.`r`n{0}" -f ($errors -join "`r`n"))
+    }
+
+    $script:IsConnected = $true
 }
 
 function ConvertTo-PickerUser {
@@ -371,14 +497,46 @@ function Get-UserLabel {
     return '{0}  <{1}>' -f $User.DisplayName, $secondary
 }
 
-function New-TeamsEmptyRoom {
+function Resolve-InviteeUpn {
+    param([Parameter(Mandatory)]$User)
+
+    if ($User.Upn) { return $User.Upn }
+    if ($User.Mail) { return $User.Mail }
+
+    if ($script:GraphReady -and (Get-Command Get-MgUser -ErrorAction SilentlyContinue)) {
+        try {
+            $graphUser = Get-MgUser -UserId $User.Id -Property UserPrincipalName -ErrorAction Stop
+            if ($graphUser.UserPrincipalName) {
+                return [string]$graphUser.UserPrincipalName
+            }
+        }
+        catch {
+            Write-UiLog ("Could not resolve UPN via Graph for {0}: {1}" -f $User.Id, $_.Exception.Message) -Level Warn
+        }
+    }
+
+    if ($script:GraphReady) {
+        try {
+            $raw = Invoke-MgGraphRequest -Method GET -Uri ("https://graph.microsoft.com/v1.0/users/{0}?`$select=userPrincipalName" -f $User.Id) -ErrorAction Stop
+            if ($raw -is [hashtable]) { $raw = [pscustomobject]$raw }
+            if ($raw.userPrincipalName) { return [string]$raw.userPrincipalName }
+        }
+        catch {
+            Write-UiLog ("Could not resolve UPN via /users for {0}: {1}" -f $User.Id, $_.Exception.Message) -Level Warn
+        }
+    }
+
+    throw "MicrosoftTeams fallback needs a UPN for '$($User.DisplayName)' ($($User.Id)). Add upn to the JSON or connect with Graph so it can be resolved."
+}
+
+function New-EmptyRoomViaGraph {
     param(
         [Parameter(Mandatory)][string]$Topic,
         [string]$Description
     )
 
-    if (-not $script:IsConnected -or -not $script:CurrentUserId) {
-        throw 'Connect to Microsoft Graph before creating a room.'
+    if (-not $script:CurrentUserId) {
+        throw 'Graph empty-room create needs the signed-in user object id.'
     }
 
     $members = @(
@@ -394,7 +552,7 @@ function New-TeamsEmptyRoom {
         members               = $members
     }
 
-    Write-UiLog "Creating empty private Team '$Topic'..."
+    Write-UiLog "Creating empty private Team via Graph '$Topic'..."
     $responseHeaders = $null
     $team = New-MgTeam -BodyParameter $params -ResponseHeadersVariable responseHeaders -ErrorAction Stop
 
@@ -413,29 +571,98 @@ function New-TeamsEmptyRoom {
         }
         if ($location) {
             Write-UiLog "Team accepted for provisioning: $location"
-            return [pscustomobject]@{ Id = $location; DisplayName = $Topic }
+            return [pscustomobject]@{ Id = $location; DisplayName = $Topic; Provider = 'Graph' }
         }
     }
 
     if ($null -eq $team) {
-        return [pscustomobject]@{ Id = $null; DisplayName = $Topic }
+        return [pscustomobject]@{ Id = $null; DisplayName = $Topic; Provider = 'Graph' }
     }
 
-    return $team
+    return [pscustomobject]@{
+        Id          = $teamId
+        DisplayName = $Topic
+        Provider    = 'Graph'
+    }
 }
 
-function New-TeamsGroupChatRoom {
+function New-EmptyRoomViaTeamsModule {
+    param(
+        [Parameter(Mandatory)][string]$Topic,
+        [string]$Description
+    )
+
+    Write-UiLog "Creating empty private Team via MicrosoftTeams '$Topic'..."
+    $newTeamParams = @{
+        DisplayName = $Topic
+        Visibility  = 'Private'
+        ErrorAction = 'Stop'
+    }
+    if ($Description) {
+        $newTeamParams['Description'] = $Description
+    }
+    else {
+        $newTeamParams['Description'] = "Chat room created by $script:AppTitle"
+    }
+
+    $team = New-Team @newTeamParams
+    $groupId = $null
+    if ($null -ne $team -and $null -ne $team.PSObject.Properties['GroupId'] -and $team.GroupId) {
+        $groupId = [string]$team.GroupId
+    }
+    elseif ($null -ne $team -and $null -ne $team.PSObject.Properties['Id'] -and $team.Id) {
+        $groupId = [string]$team.Id
+    }
+
+    return [pscustomobject]@{
+        Id          = $groupId
+        DisplayName = $Topic
+        Provider    = 'MicrosoftTeams'
+    }
+}
+
+function New-TeamsEmptyRoom {
+    param(
+        [Parameter(Mandatory)][string]$Topic,
+        [string]$Description
+    )
+
+    if (-not $script:IsConnected) {
+        throw 'Connect before creating a room.'
+    }
+
+    $graphError = $null
+    if ($script:GraphReady) {
+        try {
+            return (New-EmptyRoomViaGraph -Topic $Topic -Description $Description)
+        }
+        catch {
+            $graphError = $_.Exception.Message
+            Write-UiLog ("Graph empty-room create failed: {0}" -f $graphError) -Level Warn
+        }
+    }
+
+    if ($script:TeamsModuleReady) {
+        if ($graphError) {
+            Write-UiLog 'Falling back to MicrosoftTeams module for empty room...'
+        }
+        return (New-EmptyRoomViaTeamsModule -Topic $Topic -Description $Description)
+    }
+
+    if ($graphError) {
+        throw "Empty room create failed via Graph and MicrosoftTeams is not connected. Graph error: $graphError"
+    }
+    throw 'No connected provider can create an empty room.'
+}
+
+function New-GroupChatViaGraph {
     param(
         [Parameter(Mandatory)][string]$Topic,
         [Parameter(Mandatory)][object[]]$Invitees
     )
 
-    if (-not $script:IsConnected -or -not $script:CurrentUserId) {
-        throw 'Connect to Microsoft Graph before creating a room.'
-    }
-
-    if ($Invitees.Count -lt 1) {
-        throw 'Select at least one user to invite. Group chats require you plus one or more members.'
+    if (-not $script:CurrentUserId) {
+        throw 'Graph group-chat create needs the signed-in user object id.'
     }
 
     $memberMap = @{}
@@ -457,9 +684,87 @@ function New-TeamsGroupChatRoom {
         members  = @($memberMap.Values)
     }
 
-    Write-UiLog ("Creating group chat '{0}' with {1} member(s)..." -f $Topic, $memberMap.Count)
+    Write-UiLog ("Creating group chat via Graph '{0}' with {1} member(s)..." -f $Topic, $memberMap.Count)
     $chat = New-MgChat -BodyParameter $params -ErrorAction Stop
-    return $chat
+    $chatId = $null
+    $webUrl = $null
+    if ($null -ne $chat -and $null -ne $chat.PSObject.Properties['Id']) { $chatId = [string]$chat.Id }
+    if ($null -ne $chat -and $null -ne $chat.PSObject.Properties['WebUrl']) { $webUrl = [string]$chat.WebUrl }
+    return [pscustomobject]@{
+        Id       = $chatId
+        WebUrl   = $webUrl
+        Provider = 'Graph'
+    }
+}
+
+function New-InvitedRoomViaTeamsModule {
+    param(
+        [Parameter(Mandatory)][string]$Topic,
+        [string]$Description,
+        [Parameter(Mandatory)][object[]]$Invitees
+    )
+
+    Write-UiLog 'MicrosoftTeams has no group-chat cmdlet; creating a private Team and adding selected users...'
+    $team = New-EmptyRoomViaTeamsModule -Topic $Topic -Description $Description
+    if (-not $team.Id) {
+        throw 'MicrosoftTeams created a Team but returned no GroupId.'
+    }
+
+    foreach ($user in $Invitees) {
+        if ($script:CurrentUserId -and $user.Id -eq $script:CurrentUserId) { continue }
+        if ($script:CurrentUserUpn -and $user.Upn -and ($user.Upn -eq $script:CurrentUserUpn)) { continue }
+
+        $upn = Resolve-InviteeUpn -User $user
+        $role = if ($user.Role -eq 'owner') { 'Owner' } else { 'Member' }
+        Write-UiLog ("Adding {0} as {1}..." -f $upn, $role)
+        Add-TeamUser -GroupId $team.Id -User $upn -Role $role -ErrorAction Stop | Out-Null
+    }
+
+    return [pscustomobject]@{
+        Id          = $team.Id
+        DisplayName = $Topic
+        Provider    = 'MicrosoftTeams'
+        Kind        = 'TeamWithMembers'
+    }
+}
+
+function New-TeamsGroupChatRoom {
+    param(
+        [Parameter(Mandatory)][string]$Topic,
+        [string]$Description,
+        [Parameter(Mandatory)][object[]]$Invitees
+    )
+
+    if (-not $script:IsConnected) {
+        throw 'Connect before creating a room.'
+    }
+
+    if ($Invitees.Count -lt 1) {
+        throw 'Select at least one user to invite.'
+    }
+
+    $graphError = $null
+    if ($script:GraphReady) {
+        try {
+            return (New-GroupChatViaGraph -Topic $Topic -Invitees $Invitees)
+        }
+        catch {
+            $graphError = $_.Exception.Message
+            Write-UiLog ("Graph group-chat create failed: {0}" -f $graphError) -Level Warn
+        }
+    }
+
+    if ($script:TeamsModuleReady) {
+        if ($graphError) {
+            Write-UiLog 'Falling back to MicrosoftTeams module (private Team + members)...'
+        }
+        return (New-InvitedRoomViaTeamsModule -Topic $Topic -Description $Description -Invitees $Invitees)
+    }
+
+    if ($graphError) {
+        throw "Invite create failed via Graph and MicrosoftTeams is not connected. Graph error: $graphError"
+    }
+    throw 'No connected provider can create an invited room.'
 }
 
 #endregion Helpers
@@ -468,12 +773,16 @@ function New-TeamsGroupChatRoom {
 
 function Update-ConnectionLabel {
     if ($script:IsConnected) {
-        $script:lblConn.Text = "Connected: $script:CurrentUserUpn"
+        $parts = @()
+        if ($script:GraphReady) { $parts += 'Graph' }
+        if ($script:TeamsModuleReady) { $parts += 'MicrosoftTeams' }
+        $who = if ($script:CurrentUserUpn) { $script:CurrentUserUpn } else { 'signed in' }
+        $script:lblConn.Text = ("Connected ({0}): {1}" -f ($parts -join ' + '), $who)
         $script:lblConn.ForeColor = [System.Drawing.Color]::DarkGreen
         $script:btnConnect.Text = 'Reconnect'
     }
     else {
-        $script:lblConn.Text = 'Not connected to Microsoft Graph'
+        $script:lblConn.Text = 'Not connected (Graph / MicrosoftTeams)'
         $script:lblConn.ForeColor = [System.Drawing.Color]::DarkRed
         $script:btnConnect.Text = 'Connect'
     }
@@ -576,31 +885,45 @@ function Invoke-CreateRoom {
 
     try {
         if (-not $script:IsConnected) {
-            Connect-TeamsChatRoomGraph | Out-Null
+            Connect-TeamsChatRoomSession
             Update-ConnectionLabel
         }
 
         $script:btnCreate.Enabled = $false
         [System.Windows.Forms.Application]::DoEvents()
 
+        $description = $script:txtDescription.Text.Trim()
+
         if ($script:rbEmpty.Checked) {
-            $result = New-TeamsEmptyRoom -Topic $topic -Description $script:txtDescription.Text.Trim()
+            $result = New-TeamsEmptyRoom -Topic $topic -Description $description
             $idText = '(provisioning; check Teams shortly)'
             if ($null -ne $result -and $null -ne $result.PSObject.Properties['Id'] -and $result.Id) {
                 $idText = [string]$result.Id
             }
-            Write-UiLog ("Empty private Team created. Id: {0}" -f $idText) -Level Success
-            Show-UiMessage -Text ("Empty private Team '{0}' created.`r`nId: {1}`r`n`r`nIt may take a moment to appear in Teams." -f $topic, $idText)
+            $provider = 'unknown'
+            if ($null -ne $result -and $null -ne $result.PSObject.Properties['Provider'] -and $result.Provider) {
+                $provider = [string]$result.Provider
+            }
+            Write-UiLog ("Empty private Team created via {0}. Id: {1}" -f $provider, $idText) -Level Success
+            Show-UiMessage -Text ("Empty private Team '{0}' created via {1}.`r`nId: {2}`r`n`r`nIt may take a moment to appear in Teams." -f $topic, $provider, $idText)
         }
         else {
             $invitees = @(Get-SelectedInvitees)
-            $result = New-TeamsGroupChatRoom -Topic $topic -Invitees $invitees
+            $result = New-TeamsGroupChatRoom -Topic $topic -Description $description -Invitees $invitees
             $chatId = if ($null -ne $result -and $null -ne $result.PSObject.Properties['Id']) { [string]$result.Id } else { '' }
-            Write-UiLog ("Group chat created. Id: {0}" -f $chatId) -Level Success
+            $provider = 'Graph'
+            if ($null -ne $result -and $null -ne $result.PSObject.Properties['Provider'] -and $result.Provider) {
+                $provider = [string]$result.Provider
+            }
+            $kind = 'group chat'
+            if ($null -ne $result -and $null -ne $result.PSObject.Properties['Kind'] -and $result.Kind -eq 'TeamWithMembers') {
+                $kind = 'private Team with members'
+            }
+            Write-UiLog ("{0} created via {1}. Id: {2}" -f $kind, $provider, $chatId) -Level Success
             if ($null -ne $result -and $null -ne $result.PSObject.Properties['WebUrl'] -and $result.WebUrl) {
                 Write-UiLog ("Open: {0}" -f $result.WebUrl)
             }
-            Show-UiMessage -Text ("Group chat '{0}' created with {1} invitee(s).`r`nId: {2}" -f $topic, $invitees.Count, $chatId)
+            Show-UiMessage -Text ("Created '{0}' as a {1} via {2} ({3} invitee(s)).`r`nId: {4}" -f $topic, $kind, $provider, $invitees.Count, $chatId)
         }
     }
     catch {
@@ -758,12 +1081,13 @@ function Show-MainForm {
 
     $script:btnConnect.Add_Click({
         try {
-            Connect-TeamsChatRoomGraph | Out-Null
+            Connect-TeamsChatRoomSession
             Update-ConnectionLabel
         }
         catch {
             Write-UiLog $_.Exception.Message -Level Error
             Show-UiMessage -Text $_.Exception.Message -Icon Error
+            Update-ConnectionLabel
         }
     })
 

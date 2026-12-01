@@ -149,7 +149,7 @@ full guarantee and per-script details.
 
 | Script | Description |
 |---|---|
-| [New-TeamsChatRoom/](Teams/New-TeamsChatRoom/) | WinForms GUI that creates an empty private Team room or a named group chat with members invited from a custom JSON user list (Entra object IDs). Optional RSAT AD enrichment for display names. Uses Microsoft Graph (`New-MgTeam` / `New-MgChat`). |
+| [New-TeamsChatRoom/](Teams/New-TeamsChatRoom/) | WinForms GUI that creates an empty private Team room or a named group chat with members invited from a custom JSON user list (Entra object IDs). Auto-installs Graph + MicrosoftTeams modules; Graph first with MicrosoftTeams fallback. Optional RSAT AD enrichment. |
 
 ## Prerequisites
 
@@ -158,7 +158,7 @@ full guarantee and per-script details.
 | **PowerShell** | 5.1+ |
 | **MECM scripts** | ConfigurationManager module (MECM console installed) where noted |
 | **Office/Sign-ExcelMacros** | Microsoft Office Subject Interface Packages (SIP) registered for the PowerShell bitness |
-| **Teams/New-TeamsChatRoom** | Microsoft.Graph PowerShell modules; delegated Graph consent for chat/team create; optional RSAT ActiveDirectory |
+| **Teams/New-TeamsChatRoom** | Auto-installs Microsoft.Graph.* + MicrosoftTeams (or preinstall + `-SkipModuleInstall`); delegated `User.Read` / `Chat.Create` / `Team.Create`; optional RSAT ActiveDirectory |
 
 ## License
 
