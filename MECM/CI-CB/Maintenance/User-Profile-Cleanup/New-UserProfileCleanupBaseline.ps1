@@ -334,7 +334,13 @@ if (-not $AssumeConnected) {
         if (-not (Test-Path -LiteralPath $strModulePath)) {
             throw ('ConfigurationManager module not found at {0}.' -f $strModulePath)
         }
-        Import-Module -Name $strModulePath
+        # The module makes a site drive for each saved connection of the console while it loads. Two saved
+        # connections of one site give "A drive with the name '<code>' already exists". That error must not
+        # stop the work. The cmdlets decide.
+        Import-Module -Name $strModulePath -ErrorAction SilentlyContinue -ErrorVariable arrImportError
+        if (-not (Get-Command -Name Get-CMSite -ErrorAction SilentlyContinue)) {
+            throw ('The ConfigurationManager module did not load from {0}. {1}' -f $strModulePath, (@($arrImportError) -join '; '))
+        }
     }
 
     if (-not (Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue)) {

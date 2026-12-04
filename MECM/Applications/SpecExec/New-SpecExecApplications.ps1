@@ -139,13 +139,20 @@ function Connect-SpecExecSite {
         throw 'Create the applications in Windows PowerShell 5.1 (powershell.exe), not PowerShell 7.'
     }
     if (-not (Get-Module ConfigurationManager)) {
+        # The module makes a site drive for each saved connection of the console while it loads. Two saved
+        # connections of one site give "A drive with the name '<code>' already exists". That error must not
+        # stop the work. The cmdlets decide.
+        $importErrors = @()
         $modulePath = if ($env:SMS_ADMIN_UI_PATH) {
             Join-Path (Split-Path $env:SMS_ADMIN_UI_PATH -Parent) 'ConfigurationManager.psd1'
         }
         if ($modulePath -and (Test-Path -LiteralPath $modulePath -PathType Leaf)) {
-            Import-Module $modulePath -Global -ErrorAction Stop
+            Import-Module $modulePath -Global -ErrorAction SilentlyContinue -ErrorVariable importErrors
         }
-        else { Import-Module ConfigurationManager -Global -ErrorAction Stop }
+        else { Import-Module ConfigurationManager -Global -ErrorAction SilentlyContinue -ErrorVariable importErrors }
+        if (-not (Get-Command -Name Get-CMSite -ErrorAction SilentlyContinue)) {
+            throw ('The ConfigurationManager module did not load from {0}. {1}' -f $(if ($modulePath) { $modulePath } else { 'the module path' }), (@($importErrors) -join '; '))
+        }
     }
     $drive = Get-PSDrive -Name $Code -PSProvider CMSite -ErrorAction SilentlyContinue
     if ($drive -and $drive.Root.TrimEnd('.') -ine $Server.TrimEnd('.')) {

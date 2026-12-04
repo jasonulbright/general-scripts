@@ -28,7 +28,13 @@ param(
 # Connect to CM
 $modulePath = Join-Path (Split-Path $env:SMS_ADMIN_UI_PATH -Parent) "ConfigurationManager.psd1"
 if (-not (Get-Module ConfigurationManager)) {
-    Import-Module $modulePath -ErrorAction Stop
+    # The module makes a site drive for each saved connection of the console while it loads. Two saved
+    # connections of one site give "A drive with the name '<code>' already exists". That error must not
+    # stop the work. The cmdlets decide.
+    Import-Module $modulePath -ErrorAction SilentlyContinue -ErrorVariable importErrors
+    if (-not (Get-Command -Name Get-CMSite -ErrorAction SilentlyContinue)) {
+        throw ('The ConfigurationManager module did not load from {0}. {1}' -f $modulePath, (@($importErrors) -join '; '))
+    }
 }
 
 $drive = Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue

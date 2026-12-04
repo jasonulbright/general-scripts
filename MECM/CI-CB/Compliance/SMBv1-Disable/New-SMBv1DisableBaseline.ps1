@@ -56,7 +56,13 @@ $ErrorActionPreference = 'Stop'
 $modulePath = Join-Path (Split-Path $ENV:SMS_ADMIN_UI_PATH -Parent) "ConfigurationManager.psd1"
 if (-not (Get-Module ConfigurationManager -ErrorAction SilentlyContinue)) {
     if (Test-Path $modulePath) {
-        Import-Module $modulePath
+        # The module makes a site drive for each saved connection of the console while it loads. Two saved
+        # connections of one site give "A drive with the name '<code>' already exists". That error must not
+        # stop the work. The cmdlets decide.
+        Import-Module $modulePath -ErrorAction SilentlyContinue -ErrorVariable importErrors
+        if (-not (Get-Command -Name Get-CMSite -ErrorAction SilentlyContinue)) {
+            throw ('The ConfigurationManager module did not load from {0}. {1}' -f $modulePath, (@($importErrors) -join '; '))
+        }
     }
     else {
         throw "ConfigurationManager module not found. Run this from a machine with the MECM admin console installed."
