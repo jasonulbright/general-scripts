@@ -9,6 +9,12 @@ All notable changes to General Scripts are documented in this file.
 - The ConfigMgr scripts under **MECM/** act only on the server you name. A site drive that names another server is replaced.
 - The confirmation questions name the server.
 - The ConfigMgr scripts put back a site drive that they replaced, with its credential, and warn with both server names.
+- The ConfigMgr scripts take only a three-character site code.
+- The ConfigMgr scripts change nothing when the server is connected to another site.
+- The ConfigMgr scripts remove a site drive that they made when they end.
+- The ConfigMgr scripts keep a drive for the short or full form of the server name when confirmed.
+- A script returns to your location only when your site drive is back.
+- The question of **remove-appdeployments.ps1** names the application.
 
 ## [1.0.20] - 2026-12-01
 
