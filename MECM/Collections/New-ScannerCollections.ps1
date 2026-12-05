@@ -234,10 +234,41 @@ if (-not (Get-Module ConfigurationManager -ErrorAction SilentlyContinue)) {
 
 $OriginalLocation = Get-Location
 
-if (-not (Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue)) {
-    New-PSDrive -Name $SiteCode -PSProvider CMSite -Root $SiteServer | Out-Null
+function Enter-CMSiteDrive {
+    # The console can save one site code for two servers, so the drive that exists can name the other one. The caller
+    # changes nothing unless this function returns: the drive names the server that was asked for and the site answers.
+    param(
+        [Parameter(Mandatory)][string]$SiteCode,
+        [Parameter(Mandatory)][string]$Server
+    )
+    $wanted = $Server.Trim().TrimEnd('\', '.')
+    $previous = Get-Location
+    try {
+        $drive = Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue
+        if ($drive -and ([string]$drive.Root).Trim().TrimEnd('\', '.') -ne $wanted) {
+            if ($previous.Drive.Name -eq $SiteCode) {
+                Set-Location -Path $env:SystemRoot
+                $previous = Get-Location
+            }
+            Remove-PSDrive -Name $SiteCode -Force -WhatIf:$false -Confirm:$false -ErrorAction Stop
+            $drive = $null
+        }
+        if (-not $drive) {
+            New-PSDrive -Name $SiteCode -PSProvider CMSite -Root $wanted -Scope Global -WhatIf:$false -Confirm:$false -ErrorAction Stop | Out-Null
+        }
+        Set-Location -Path "${SiteCode}:\" -ErrorAction Stop
+        $root = ([string](Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction Stop).Root).Trim().TrimEnd('\', '.')
+        if ($root -ne $wanted) { throw "The drive ${SiteCode}: names the server '$root'." }
+        if (-not (Get-CMSite -SiteCode $SiteCode -ErrorAction Stop)) { throw "The server returns no site $SiteCode." }
+    }
+    catch {
+        Set-Location -Path $previous.Path
+        throw "Cannot use site $SiteCode on $wanted. Nothing was changed. $($_.Exception.Message)"
+    }
+    Write-Host "Site $SiteCode on $wanted."
 }
-Set-Location "${SiteCode}:"
+
+Enter-CMSiteDrive -SiteCode $SiteCode -Server $SiteServer
 
 $failed = 0
 
@@ -322,7 +353,7 @@ try {
     }
     else {
         Write-Host "Parent collection '$AllCollectionName' would hold all $totalDevices device(s) with a scanner."
-        $answer = Read-Choice -Prompt "Create it? [Y]es / [N]o (default Y)" -Allowed @('Y', 'N') -Default 'Y'
+        $answer = Read-Choice -Prompt "Create it on ${SiteServer}? [Y]es / [N]o (default Y)" -Allowed @('Y', 'N') -Default 'Y'
         $createParent = ($answer -eq 'Y')
         if (-not $createParent) {
             Write-Host "  Model collections will be limited to '$LimitingCollectionName' instead."
@@ -354,7 +385,7 @@ try {
 
         $answer = 'Y'
         if (-not $yesToAll) {
-            $answer = Read-Choice -Prompt "  Create '$collectionName'? [Y]es / [N]o / [E]dit / [A]ll / [Q]uit (default N)" -Allowed @('Y', 'N', 'E', 'A', 'Q') -Default 'N'
+            $answer = Read-Choice -Prompt "  Create '$collectionName' on ${SiteServer}? [Y]es / [N]o / [E]dit / [A]ll / [Q]uit (default N)" -Allowed @('Y', 'N', 'E', 'A', 'Q') -Default 'N'
         }
 
         if ($answer -eq 'Q') { Write-Host "  Stopped asking."; break }
@@ -403,7 +434,7 @@ try {
     }
 
     if (-not $All) {
-        $go = Read-Choice -Prompt "Create these collections now? [Y]es / [N]o (default N)" -Allowed @('Y', 'N') -Default 'N'
+        $go = Read-Choice -Prompt "Create these collections on $SiteServer now? [Y]es / [N]o (default N)" -Allowed @('Y', 'N') -Default 'N'
         if ($go -ne 'Y') {
             Write-Host "Cancelled. No changes made."
             return

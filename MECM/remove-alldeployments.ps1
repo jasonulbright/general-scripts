@@ -40,12 +40,42 @@ if (-not (Get-Module ConfigurationManager)) {
     }
 }
 
-if (-not (Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue)) {
-    New-PSDrive -Name $SiteCode -PSProvider CMSite -Root $SMSProvider -ErrorAction Stop | Out-Null
+function Enter-CMSiteDrive {
+    # The console can save one site code for two servers, so the drive that exists can name the other one. The caller
+    # changes nothing unless this function returns: the drive names the server that was asked for and the site answers.
+    param(
+        [Parameter(Mandatory)][string]$SiteCode,
+        [Parameter(Mandatory)][string]$Server
+    )
+    $wanted = $Server.Trim().TrimEnd('\', '.')
+    $previous = Get-Location
+    try {
+        $drive = Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue
+        if ($drive -and ([string]$drive.Root).Trim().TrimEnd('\', '.') -ne $wanted) {
+            if ($previous.Drive.Name -eq $SiteCode) {
+                Set-Location -Path $env:SystemRoot
+                $previous = Get-Location
+            }
+            Remove-PSDrive -Name $SiteCode -Force -WhatIf:$false -Confirm:$false -ErrorAction Stop
+            $drive = $null
+        }
+        if (-not $drive) {
+            New-PSDrive -Name $SiteCode -PSProvider CMSite -Root $wanted -Scope Global -WhatIf:$false -Confirm:$false -ErrorAction Stop | Out-Null
+        }
+        Set-Location -Path "${SiteCode}:\" -ErrorAction Stop
+        $root = ([string](Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction Stop).Root).Trim().TrimEnd('\', '.')
+        if ($root -ne $wanted) { throw "The drive ${SiteCode}: names the server '$root'." }
+        if (-not (Get-CMSite -SiteCode $SiteCode -ErrorAction Stop)) { throw "The server returns no site $SiteCode." }
+    }
+    catch {
+        Set-Location -Path $previous.Path
+        throw "Cannot use site $SiteCode on $wanted. Nothing was changed. $($_.Exception.Message)"
+    }
+    Write-Host "Site $SiteCode on $wanted."
 }
 
 $originalLocation = Get-Location
-Set-Location "${SiteCode}:\"
+Enter-CMSiteDrive -SiteCode $SiteCode -Server $SMSProvider
 
 try {
     $apps = Get-CMApplication -Fast | Sort-Object LocalizedDisplayName
@@ -78,8 +108,8 @@ try {
 
     if (-not $Force) {
         Write-Host ""
-        Write-Host "This will DELETE every deployment in the site. Irreversible." -ForegroundColor Yellow
-        $confirm = Read-Host "Type YES to proceed"
+        Write-Host "This will DELETE every deployment in site $SiteCode on $SMSProvider. Irreversible." -ForegroundColor Yellow
+        $confirm = Read-Host "Type YES to delete on $SMSProvider"
         if ($confirm -ne 'YES') {
             Write-Host "Cancelled." -ForegroundColor Yellow
             return

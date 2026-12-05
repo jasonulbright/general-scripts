@@ -19,6 +19,7 @@ Scripts for Microsoft Configuration Manager (ConfigMgr). The folder is named `ME
 
 | File | Purpose |
 |------|---------|
+| [`ConfigMgrSiteDrive.Tests.ps1`](ConfigMgrSiteDrive.Tests.ps1) | Pester tests for the site drive step of the ConfigMgr scripts. |
 | [`ConfigMgrImport.Tests.ps1`](ConfigMgrImport.Tests.ps1) | Pester tests for the console module import of the ConfigMgr scripts. |
 | `Export-MECMCredential.ps1` | Generates AES-encrypted credential files (`mecm.key`, `mecm.user`, `mecm.pass`) for `OSD-ComputerSetup.ps1` during WinPE imaging. Run it once on an admin workstation. |
 | `Set-MECMManagementPoint.ps1` | Forces ConfigMgr clients to use one management point. It cleans the cached management point references in the registry, WMI and the client data stores, then restarts `CCMExec`. Supports a batch run over PowerShell remoting. |

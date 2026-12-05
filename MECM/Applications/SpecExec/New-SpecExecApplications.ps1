@@ -133,6 +133,40 @@ exit $result
     return ($template.Replace('__PROFILE__', $Profile.Label).Replace('__SETTINGS__', ($literalSettings -join "`r`n")) -replace '\r?\n', "`r`n") + "`r`n"
 }
 
+function Enter-CMSiteDrive {
+    # The console can save one site code for two servers, so the drive that exists can name the other one. The caller
+    # changes nothing unless this function returns: the drive names the server that was asked for and the site answers.
+    param(
+        [Parameter(Mandatory)][string]$SiteCode,
+        [Parameter(Mandatory)][string]$Server
+    )
+    $wanted = $Server.Trim().TrimEnd('\', '.')
+    $previous = Get-Location
+    try {
+        $drive = Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue
+        if ($drive -and ([string]$drive.Root).Trim().TrimEnd('\', '.') -ne $wanted) {
+            if ($previous.Drive.Name -eq $SiteCode) {
+                Set-Location -Path $env:SystemRoot
+                $previous = Get-Location
+            }
+            Remove-PSDrive -Name $SiteCode -Force -WhatIf:$false -Confirm:$false -ErrorAction Stop
+            $drive = $null
+        }
+        if (-not $drive) {
+            New-PSDrive -Name $SiteCode -PSProvider CMSite -Root $wanted -Scope Global -WhatIf:$false -Confirm:$false -ErrorAction Stop | Out-Null
+        }
+        Set-Location -Path "${SiteCode}:\" -ErrorAction Stop
+        $root = ([string](Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction Stop).Root).Trim().TrimEnd('\', '.')
+        if ($root -ne $wanted) { throw "The drive ${SiteCode}: names the server '$root'." }
+        if (-not (Get-CMSite -SiteCode $SiteCode -ErrorAction Stop)) { throw "The server returns no site $SiteCode." }
+    }
+    catch {
+        Set-Location -Path $previous.Path
+        throw "Cannot use site $SiteCode on $wanted. Nothing was changed. $($_.Exception.Message)"
+    }
+    Write-Host "Site $SiteCode on $wanted."
+}
+
 function Connect-SpecExecSite {
     param([string]$Code, [string]$Server)
     if ($PSVersionTable.PSEdition -ne 'Desktop') {
@@ -154,15 +188,8 @@ function Connect-SpecExecSite {
             throw ('The ConfigurationManager module did not load from {0}. {1}' -f $(if ($modulePath) { $modulePath } else { 'the module path' }), (@($importErrors) -join '; '))
         }
     }
-    $drive = Get-PSDrive -Name $Code -PSProvider CMSite -ErrorAction SilentlyContinue
-    if ($drive -and $drive.Root.TrimEnd('.') -ine $Server.TrimEnd('.')) {
-        throw "Existing ${Code}: drive targets '$($drive.Root)', not '$Server'. Use the matching SMS Provider server name."
-    }
-    if (-not $drive) {
-        # The local connection is needed for read-only preflight, including WhatIf.
-        New-PSDrive -Name $Code -PSProvider CMSite -Root $Server -Scope Script -WhatIf:$false -Confirm:$false -ErrorAction Stop | Out-Null
-    }
-    Set-Location "${Code}:\" -ErrorAction Stop
+    # The local connection is needed for read-only preflight, including WhatIf.
+    Enter-CMSiteDrive -SiteCode $Code -Server $Server
 }
 
 function Test-SpecExecContent {
@@ -272,13 +299,13 @@ try {
         if ($plan.Skip) { Write-Warning "Left existing application and content unchanged: $($plan.Name)" }
         elseif ($plan.Repair) {
             $applicationId = $plan.ExistingId
-            if ($PSCmdlet.ShouldProcess($plan.Name, 'Repair existing DT download, reboot and runtime settings; preserve content and detection')) {
+            if ($PSCmdlet.ShouldProcess("$($plan.Name) on $SiteServer", 'Repair existing DT download, reboot and runtime settings; preserve content and detection')) {
                 Set-SpecExecDeploymentOptions -ApplicationName $plan.Name
                 $status = 'Repaired'
             }
             else { $status = 'WhatIf' }
         }
-        elseif ($PSCmdlet.ShouldProcess($plan.Name, $(if ($ContentOnly) { 'Generate installer content' } else { 'Create content, application and one ForceReboot deployment type' }))) {
+        elseif ($PSCmdlet.ShouldProcess($(if ($ContentOnly) { $plan.Name } else { "$($plan.Name) on $SiteServer" }), $(if ($ContentOnly) { 'Generate installer content' } else { 'Create content, application and one ForceReboot deployment type' }))) {
             Write-SpecExecContent -Path $plan.Path -Text $plan.Text
             $status = 'ContentOnly'
             if (-not $ContentOnly) {
