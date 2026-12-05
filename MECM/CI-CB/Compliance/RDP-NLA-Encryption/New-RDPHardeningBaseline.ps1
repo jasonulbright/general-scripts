@@ -95,7 +95,7 @@ function Enter-CMSiteDrive {
             $old = [string]$drive.Root
             if ($previous.Drive.Name -eq $SiteCode) { Set-Location -LiteralPath $env:SystemRoot }
             Remove-PSDrive -Name $SiteCode -Force -WhatIf:$false -Confirm:$false -ErrorAction Stop
-            $script:ReplacedSiteDrive = [pscustomobject]@{ Name = $SiteCode; Root = $old; Description = [string]$drive.Description; Server = $wanted }
+            $script:ReplacedSiteDrive = [pscustomobject]@{ Name = $SiteCode; Root = $old; Description = [string]$drive.Description; Credential = $drive.Credential; Server = $wanted }
             Write-Warning "The drive ${SiteCode}: names $old. It names $wanted until this script ends."
             $drive = $null
         }
@@ -123,7 +123,7 @@ function Enter-CMSiteDrive {
             $restored = $kept -and ([string]$kept.Root) -eq $replaced.Root
             if (-not $restored) { $unchanged = "Nothing was changed in the site. The drive ${SiteCode}: for $($replaced.Root) is not restored in this PowerShell session." }
         }
-        if ($restored -or $previous.Drive.Name -ne $SiteCode) { Set-Location -LiteralPath $previous.Path }
+        if (($restored -or $previous.Drive.Name -ne $SiteCode) -and (Test-Path -LiteralPath $previous.Path)) { Set-Location -LiteralPath $previous.Path }
         throw "Cannot use site $SiteCode on $wanted. $unchanged $reason"
     }
     Write-Host "Site $SiteCode on $wanted."
@@ -140,7 +140,9 @@ function Exit-CMSiteDrive {
         if (Get-PSDrive -Name $code -PSProvider CMSite -ErrorAction SilentlyContinue) {
             Remove-PSDrive -Name $code -Force -WhatIf:$false -Confirm:$false -ErrorAction Stop
         }
-        New-PSDrive -Name $code -PSProvider CMSite -Root $replaced.Root -Description $replaced.Description -Scope Global -WhatIf:$false -Confirm:$false -ErrorAction Stop | Out-Null
+        $parameters = @{ Name = $code; PSProvider = 'CMSite'; Root = $replaced.Root; Description = $replaced.Description; Scope = 'Global' }
+        if ($replaced.Credential -and $replaced.Credential.UserName) { $parameters.Credential = $replaced.Credential }
+        New-PSDrive @parameters -WhatIf:$false -Confirm:$false -ErrorAction Stop | Out-Null
         Write-Host "The drive ${code}: names $($replaced.Root) again."
     }
     catch {
@@ -221,5 +223,5 @@ try {
 }
 finally {
     Exit-CMSiteDrive
-    Set-Location -LiteralPath $OriginalLocation.Path
+    if (Test-Path -LiteralPath $OriginalLocation.Path) { Set-Location -LiteralPath $OriginalLocation.Path }
 }

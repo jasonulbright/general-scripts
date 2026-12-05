@@ -8,7 +8,7 @@ All notable changes to General Scripts are documented in this file.
 - The ConfigMgr scripts under **MECM/** run when the console saved one site twice.
 - The ConfigMgr scripts under **MECM/** act only on the server you name. A site drive that names another server is replaced.
 - The confirmation questions name the server.
-- The ConfigMgr scripts put back a site drive that they replaced, and warn with both server names.
+- The ConfigMgr scripts put back a site drive that they replaced, with its credential, and warn with both server names.
 
 ## [1.0.20] - 2026-12-01
 
