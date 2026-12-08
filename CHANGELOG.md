@@ -5,7 +5,9 @@ All notable changes to General Scripts are documented in this file.
 ## [1.0.22] - 2026-12-08
 
 ### Added
-- **MECM/Get-AppDeploymentVersionReport.ps1** -- read-only, standalone report. Reads the deployed applications from the SMS Provider and the Add or Remove Programs inventory from the site database, matches them (MSI product code, then normalized name, optional `-NameMapPath` and `-LooseMatch`), and reports the lowest and highest installed version, the installs below the deployed version, the deployment type data for a new deployment, the existing deployments and a WQL query for the devices below the deployed version. `-OutputPath` writes CSV and JSON.
+- **MECM/New-AppVersionCollections.ps1** (part 2) -- creates the device collection `<Application> - LT <DisplayVersion>` for every application that has installs below its deployed version, from the JSON of the report. Uses the report's WQL query rule(s), periodic refresh with a 7-day schedule and no incremental updates, a required limiting collection (name or ID), and a Yes / No / Yes to All / Cancel prompt. Writes the name, query and collection ID of each collection to the console, a JSON file and a CSV file.
+- **MECM/New-AppVersionDeployments.ps1** (part 3) -- creates an install deployment of each application to its `LT` collection, from the JSON of part 2. Required (7-day deadline) or Available, notification and maintenance window options, optional content distribution to a DP group, checks for the application, version, collection and existing deployments, and a Yes / No / Yes to All / Cancel prompt.
+- **MECM/Get-AppDeploymentVersionReport.ps1** (part 1) -- read-only, standalone report. Reads the deployed applications from the SMS Provider and the Add or Remove Programs inventory from the site database, matches them (MSI product code, then normalized name, optional `-NameMapPath` and `-LooseMatch`), and reports the lowest and highest installed version, the installs below the deployed version, the deployment type data for a new deployment, the existing deployments and a WQL query for the devices below the deployed version. `-OutputPath` writes CSV and JSON.
 
 ## [1.0.21] - 2026-12-05
 
