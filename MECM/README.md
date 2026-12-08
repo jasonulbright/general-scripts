@@ -21,6 +21,7 @@ Scripts for Microsoft Configuration Manager (ConfigMgr). The folder is named `ME
 |------|---------|
 | [`ConfigMgrSiteDrive.Tests.ps1`](ConfigMgrSiteDrive.Tests.ps1) | Pester tests for the site drive step of the ConfigMgr scripts. |
 | [`ConfigMgrImport.Tests.ps1`](ConfigMgrImport.Tests.ps1) | Pester tests for the console module import of the ConfigMgr scripts. |
+| `Get-AppDeploymentVersionReport.ps1` | Read-only and standalone (no console module). Compares each deployed application with the Add or Remove Programs inventory of the site database, finds the lowest installed version, and lists what a deployment needs: deployed version, install and uninstall command, content location, detection, existing deployments and a collection query for the devices below the deployed version. Optional CSV and JSON export. |
 | `Export-MECMCredential.ps1` | Generates AES-encrypted credential files (`mecm.key`, `mecm.user`, `mecm.pass`) for `OSD-ComputerSetup.ps1` during WinPE imaging. Run it once on an admin workstation. |
 | `Set-MECMManagementPoint.ps1` | Forces ConfigMgr clients to use one management point. It cleans the cached management point references in the registry, WMI and the client data stores, then restarts `CCMExec`. Supports a batch run over PowerShell remoting. |
 | `deploy-allapps.ps1` | Creates a Required Install deployment for every application on a target collection. Lab and first-pass helper. It has no guard against a broad collection, so point it at a small test collection. |

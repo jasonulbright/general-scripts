@@ -2,6 +2,11 @@
 
 All notable changes to General Scripts are documented in this file.
 
+## [1.0.22] - 2026-12-08
+
+### Added
+- **MECM/Get-AppDeploymentVersionReport.ps1** -- read-only, standalone report. Reads the deployed applications from the SMS Provider and the Add or Remove Programs inventory from the site database, matches them (MSI product code, then normalized name, optional `-NameMapPath` and `-LooseMatch`), and reports the lowest and highest installed version, the installs below the deployed version, the deployment type data for a new deployment, the existing deployments and a WQL query for the devices below the deployed version. `-OutputPath` writes CSV and JSON.
+
 ## [1.0.21] - 2026-12-05
 
 ### Fixed
