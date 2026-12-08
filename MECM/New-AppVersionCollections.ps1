@@ -29,6 +29,10 @@
     ID of the limiting device collection, for example SMS00001. Required unless -LimitingCollectionName is given.
 .PARAMETER NamePattern
     Wildcard on the application name. Default: * (every application with the status UPGRADE NEEDED).
+.PARAMETER ApplicationName
+    Exact application names to create collections for. Default: every application with the status UPGRADE NEEDED.
+.PARAMETER Force
+    Does not ask before each collection. For a caller that has asked already (Start-AppVersionUpgrade.ps1).
 .PARAMETER OutputPath
     Folder for the result files. Default: the folder of the report file.
 .PARAMETER PassThru
@@ -49,6 +53,8 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'ByName')][ValidateNotNullOrEmpty()][string]$LimitingCollectionName,
     [Parameter(Mandatory, ParameterSetName = 'ById')][ValidatePattern('\A[A-Za-z0-9]{8}\z')][string]$LimitingCollectionId,
     [string]$NamePattern = '*',
+    [string[]]$ApplicationName,
+    [switch]$Force,
     [string]$OutputPath,
     [switch]$PassThru
 )
@@ -223,7 +229,7 @@ try {
     if ($sameName.Count -ne 1) { throw "More than one device collection is named '$limitName'. Nothing was created. Rename one of them." }
     Write-Host ("Limiting collection: {0} ({1})" -f $limitName, $limitId) -ForegroundColor Cyan
 
-    $targets = @($rows | Where-Object { $_.Status -eq 'UPGRADE NEEDED' -and @($_.CollectionQueries).Count -gt 0 -and $_.Application -like $NamePattern })
+    $targets = @($rows | Where-Object { $_.Status -eq 'UPGRADE NEEDED' -and @($_.CollectionQueries).Count -gt 0 -and $_.Application -like $NamePattern -and (-not $ApplicationName -or $ApplicationName -contains $_.Application) })
     Write-Host ("{0} application(s) in the report need a collection." -f $targets.Count)
 
     $yesToAll = $false
@@ -262,7 +268,7 @@ try {
         }
         if ($bad) { $row.Outcome = "Failed: the site rejected the query. $bad"; Write-Host ("[FAIL] {0} -- {1}" -f $collName, $row.Outcome) -ForegroundColor Red; continue }
 
-        if (-not $yesToAll -and -not $WhatIfPreference) {
+        if (-not $Force -and -not $yesToAll -and -not $WhatIfPreference) {
             Write-Host ''
             Write-Host ("Collection : {0}" -f $collName) -ForegroundColor Yellow
             Write-Host ("Limited to : {0} ({1})" -f $limitName, $limitId)

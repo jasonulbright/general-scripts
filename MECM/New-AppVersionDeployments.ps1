@@ -40,6 +40,10 @@
     Also deploy to a collection that part 2 found with the same name (Outcome "Exists"). Part 2 never changed those.
 .PARAMETER NamePattern
     Wildcard on the application name. Default: * (every collection that part 2 created).
+.PARAMETER ApplicationName
+    Exact application names to deploy. Default: every application of the file.
+.PARAMETER Force
+    Does not ask before each deployment. For a caller that has asked already (Start-AppVersionUpgrade.ps1).
 .PARAMETER OutputPath
     Folder for the result files. Default: the folder of the collections file.
 .PARAMETER PassThru
@@ -68,6 +72,8 @@ param(
     [string]$DistributionPointGroupName,
     [switch]$IncludeExistingCollections,
     [string]$NamePattern = '*',
+    [string[]]$ApplicationName,
+    [switch]$Force,
     [string]$OutputPath,
     [switch]$PassThru
 )
@@ -232,7 +238,7 @@ try {
     }
 
     $eligible = @($rows | Where-Object {
-            $_.CollectionID -and $_.Application -like $NamePattern -and
+            $_.CollectionID -and $_.Application -like $NamePattern -and (-not $ApplicationName -or $ApplicationName -contains $_.Application) -and
             ($_.Outcome -like 'Created*' -or ($IncludeExistingCollections -and $_.Outcome -eq 'Exists'))
         })
     Write-Host ("{0} collection(s) in the file are ready for a deployment." -f $eligible.Count)
@@ -273,7 +279,7 @@ try {
             continue
         }
 
-        if (-not $yesToAll -and -not $WhatIfPreference) {
+        if (-not $Force -and -not $yesToAll -and -not $WhatIfPreference) {
             Write-Host ''
             Write-Host ("Application : {0}  (version {1})" -f $appName, $t.DeployedVersion) -ForegroundColor Yellow
             Write-Host ("Collection  : {0} ({1})" -f $row.CollectionName, $collId)
