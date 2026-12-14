@@ -19,6 +19,7 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | [Teams/](Teams/) | Tools for Microsoft Teams. |
 | [Registry/](Registry/) | Tools that search, clean or build registry data. |
 | [native-installers/](native-installers/) | Read-only metadata readers for Windows installer formats. |
+| [WindowsInstaller/](WindowsInstaller/) | Tools that repair Windows Installer (MSI) applications. |
 | [CHANGELOG.md](CHANGELOG.md) | History of the changes, newest first. |
 | [LICENSE](LICENSE) | MIT license. |
 | [.coderabbit.yaml](.coderabbit.yaml) | Settings for the CodeRabbit pull request review. |
@@ -103,6 +104,12 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | [Remove-AppRegistryEntries.ps1](Registry/Remove-AppRegistryEntries.ps1) | Remove orphaned or corrupt application registry entries from Uninstall and Installer hives when the original MSI source is missing. Supports wildcard matching on DisplayName, DisplayVersion, and Publisher with AND logic. |
 | [Search-ARPEntries.ps1](Registry/Search-ARPEntries.ps1) | Read-only ARP search across HKLM Uninstall (x64 + x86) and HKCR Installer\Products. AND-matched wildcards on DisplayName, DisplayVersion, and Publisher. |
 | [New-SpecExecBitmask.ps1](Registry/New-SpecExecBitmask.ps1) | WPF helper that builds the `FeatureSettingsOverride` / `FeatureSettingsOverrideMask` bitmask from checkbox-selected mitigations (Intel bundle, BHI, AMD BTC, AMD Inception) and HT state, then writes a small remediation `.ps1`. Bit values per KB4072698 / KB4073119. Deploy targets: `MECM/Collections/New-SpecExecTargetCollections.ps1`. |
+
+## WindowsInstaller
+
+| Script | Description |
+|---|---|
+| [MsiRepairKit/](WindowsInstaller/MsiRepairKit/) | Captures a known-good MSI application (all Windows Installer registry data and the full source packages, including Burn bundles and multi-MSI suites) into a `<Name>_<Version>_repair` folder with `Repair-Install.ps1` and `Repair-Remove.ps1`. The repair scripts check the version and patch level, back up and restore the registry data, set the kit as the source, and run `msiexec /fvomus` (then `/x` for remove). |
 
 ## CodeQuality
 
