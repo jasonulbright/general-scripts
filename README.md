@@ -20,6 +20,7 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | [Teams/](Teams/) | Tools for Microsoft Teams. |
 | [Registry/](Registry/) | Tools that search, clean or build registry data. |
 | [SSMS/](SSMS/) | Tools that keep SQL Server Management Studio 21 and 22 up to date. |
+| [Uninstall/](Uninstall/) | Tools that remove installed applications. |
 | [native-installers/](native-installers/) | Read-only metadata readers for Windows installer formats. |
 | [WindowsRepair/](WindowsRepair/) | Small check and repair scripts for Windows clients and servers. Each runs on this computer (ConfigMgr script, package, task sequence) or on remote computers with `-ComputerName`. [ClientHealth/](WindowsRepair/ClientHealth/) runs them on many computers with a grid and a repair step (proof of concept). |
 | [WindowsInstaller/](WindowsInstaller/) | Tools that repair Windows Installer (MSI) applications. |
@@ -124,6 +125,11 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | Script | Description |
 |---|---|
 | [Update-SSMS.ps1](SSMS/Update-SSMS.ps1) | Silently updates installed SSMS 21 and 22 when the installer on hand is newer. Sets the `RemoveOos` policy value and the per-instance "remove out-of-support" and "add recommended components" update settings first. Does nothing when SSMS is current. |
+## Uninstall
+
+| Script | Description |
+|---|---|
+| [Uninstall-Application.ps1](Uninstall/Uninstall-Application.ps1) | Finds an application in Add or Remove Programs by `-Name`, `-Version` (or a version range) and `-Publisher`, and uninstalls it silently. MSI: `msiexec /x {ProductCode} /qn` with a log. EXE: the QuietUninstallString, or the UninstallString with the silent switches of Inno Setup, NSIS, WiX Burn, InstallShield or Squirrel. `-Arguments` adds to or replaces the arguments. Waits for all child processes, checks that the entry is gone, and returns a clear exit code. `-ListOnly` and `-WhatIf` run nothing. |
 
 ## CodeQuality
 
