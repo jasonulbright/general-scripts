@@ -315,7 +315,12 @@
                     Message = ('{0}. mofcomp output: {1}' -f ($listDone -join '; '), $strOutput.Trim())
                 }
             }
-            $objNamespace = Get-CimInstance -Namespace 'root\Microsoft' -ClassName '__NAMESPACE' -Filter "Name='PolicyPlatform'" -ErrorAction SilentlyContinue
+            # The ConfigMgr client adds its own classes to the namespace from this file.
+            $strClientMof = Join-Path -Path $env:windir -ChildPath 'CCM\DiscoveryStatus.mof'
+            if (Test-Path -LiteralPath $strClientMof -PathType Leaf) {
+                $strOutput = & (Join-Path -Path $env:windir -ChildPath 'System32\wbem\mofcomp.exe') $strClientMof 2>&1 | Out-String
+                $listDone.Add(('mofcomp of the ConfigMgr client classes exit code {0}' -f $LASTEXITCODE))
+            }
         }
         $objNamespace = Get-CimInstance -Namespace 'root\Microsoft' -ClassName '__NAMESPACE' -Filter "Name='PolicyPlatform'" -ErrorAction SilentlyContinue
         if (($null -eq $objNamespace) -or (@(0, 1641, 3010) -notcontains $intMsiCode)) {
