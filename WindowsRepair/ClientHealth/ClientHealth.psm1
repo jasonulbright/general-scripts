@@ -894,7 +894,7 @@ function ConvertTo-ClientHealthMatrix {
     $listComputer = New-Object -TypeName 'System.Collections.Generic.List[string]'
     foreach ($objRow in $arrRow) {
         $strComputer = [string]$objRow.ComputerName
-        if (-not $listComputer.Contains($strComputer)) {
+        if ($listComputer -notcontains $strComputer) {
             $listComputer.Add($strComputer)
         }
         $hashCell[('{0}|{1}' -f $strComputer, $objRow.CheckId)] = $objRow

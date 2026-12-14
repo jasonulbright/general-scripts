@@ -109,99 +109,172 @@ foreach ($objCheck in $script:arrAllCheck) {
 }
 $hashUi['LstChecks'].ItemsSource = $tblCheck.DefaultView
 
-# Results grid. Key points to the result object in $listResult.
-$tblResult = New-Object -TypeName 'System.Data.DataTable'
-[void]$tblResult.Columns.Add('Selected', [bool])
-[void]$tblResult.Columns.Add('Key', [int])
-[void]$tblResult.Columns.Add('Computer', [string])
-[void]$tblResult.Columns.Add('CheckId', [string])
-[void]$tblResult.Columns.Add('Check', [string])
-[void]$tblResult.Columns.Add('Status', [string])
-[void]$tblResult.Columns.Add('Finding', [string])
-[void]$tblResult.Columns.Add('ProposedFix', [string])
-[void]$tblResult.Columns.Add('CanRepair', [bool])
-[void]$tblResult.Columns.Add('Mode', [string])
-[void]$tblResult.Columns.Add('ExitCode', [int])
-$hashUi['GridResult'].ItemsSource = $tblResult.DefaultView
-
-# By-computer view: one row for each computer, one column for each check. The columns
-# come from the check files at run time, so a check file added to the Checks folder adds
-# a column and a removed file drops it.
+# The grid: one row for each computer, one column for each check. The columns come from
+# the check files at run time, so a check file added to the Checks folder adds a column
+# and a removed file drops it. $hashLatest holds the newest result of each computer and
+# check; $listResult keeps every result for the report.
 $tblMatrix = New-Object -TypeName 'System.Data.DataTable'
 $hashUi['GridMatrix'].ItemsSource = $tblMatrix.DefaultView
+$script:hashLatest = @{}
 
-$hashStatusBrush = @{
-    Healthy = '#E3F4E3'; Repaired = '#E3F4E3'
-    Issue = '#FFF1CC'; Available = '#FFF1CC'; RebootRequired = '#FFF1CC'
-    Error = '#FBDCDC'; RepairFailed = '#FBDCDC'; Unreachable = '#FBDCDC'
-    NotRun = '#ECECEC'
+$hashCellText = @{
+    Healthy = 'Pass'; Repaired = 'Pass'
+    Issue = 'Fail'; RepairFailed = 'Fail'
+    RebootRequired = 'Restart'; Available = 'On demand'
+    NotRun = 'Not run'; Error = 'Error'; Unreachable = 'Offline'
+}
+$hashCellBrush = @{
+    'Pass' = '#E3F4E3'; 'Fail' = '#FFF1CC'; 'Restart' = '#FFF1CC'
+    'Error' = '#FBDCDC'; 'Offline' = '#FBDCDC'
+    'Not run' = '#ECECEC'; 'On demand' = '#ECECEC'
 }
 
 function New-UiStatusColumn {
-    # A text column bound to one DataTable column, with the status colors.
+    # A read-only text column for one check, with the result colors and the finding as tooltip.
     param(
-        [string]$Field,
+        [int]$Index,
         [string]$Header
     )
-    $strTriggers = ($hashStatusBrush.GetEnumerator() | ForEach-Object -Process {
-            '<DataTrigger Binding="{{Binding [{0}]}}" Value="{1}"><Setter Property="Background" Value="{2}" /></DataTrigger>' -f $Field, $_.Key, $_.Value
+    $strTriggers = ($hashCellBrush.GetEnumerator() | ForEach-Object -Process {
+            '<DataTrigger Binding="{{Binding [C{0}]}}" Value="{1}"><Setter Property="Background" Value="{2}" /></DataTrigger>' -f $Index, $_.Key, $_.Value
         }) -join ''
     $strStyle = ('<Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="DataGridCell">' +
-        '<Setter Property="Foreground" Value="#1B1B1B" /><Style.Triggers>{0}</Style.Triggers></Style>') -f $strTriggers
+        '<Setter Property="Foreground" Value="#1B1B1B" /><Setter Property="ToolTip" Value="{{Binding [T{0}]}}" />' +
+        '<Style.Triggers>{1}</Style.Triggers></Style>') -f $Index, $strTriggers
     $objColumn = New-Object -TypeName 'System.Windows.Controls.DataGridTextColumn'
     $objColumn.Header = $Header
-    $objColumn.Binding = New-Object -TypeName 'System.Windows.Data.Binding' -ArgumentList @(('[{0}]' -f $Field))
+    $objColumn.Binding = New-Object -TypeName 'System.Windows.Data.Binding' -ArgumentList @(('[C{0}]' -f $Index))
     $objColumn.CellStyle = [Windows.Markup.XamlReader]::Parse($strStyle)
-    $objColumn.SortMemberPath = $Field
+    $objColumn.SortMemberPath = ('C{0}' -f $Index)
+    $objColumn.IsReadOnly = $true
     return $objColumn
 }
 
+function Get-UiRepairRow {
+    # The newest results of one computer that have an automatic repair. On-demand actions
+    # ('Available') are not findings, so the window does not run them.
+    param([string]$Computer)
+    return @($script:hashLatest.Values | Where-Object -FilterScript {
+            ($_.ComputerName -eq $Computer) -and $_.CanRepair -and ($_.Status -ne 'Available')
+        })
+}
+
 function Update-UiMatrix {
-    $arrRun = @($arrAllCheck | Where-Object -FilterScript { $script:arrRunCheckId -contains $_.Id })
-    $arrLine = @(ConvertTo-ClientHealthMatrix -Result $script:listResult.ToArray() -Check $arrRun)
+    # -KeepSelection keeps the ticks of the user. Without it, every computer with a finding
+    # that can be repaired is ticked.
+    param([switch]$KeepSelection)
+    $hashTick = @{}
+    if ($KeepSelection) {
+        foreach ($objRow in $tblMatrix.Rows) {
+            $hashTick[[string]$objRow['Computer']] = [bool]$objRow['Selected']
+        }
+    }
     $hashUi['GridMatrix'].ItemsSource = $null
     $hashUi['GridMatrix'].Columns.Clear()
+    $tblMatrix.DefaultView.RowFilter = ''
     $tblMatrix.Rows.Clear()
     $tblMatrix.Columns.Clear()
+    $hashUi['TxtDetail'].Text = 'Select a computer to read its findings.'
+
+    $arrRun = @($script:arrAllCheck | Where-Object -FilterScript { $script:arrRunCheckId -contains $_.Id })
+    $arrLine = @(ConvertTo-ClientHealthMatrix -Result $script:listResult.ToArray() -Check $arrRun)
     if ($arrLine.Count -eq 0) {
         $hashUi['GridMatrix'].ItemsSource = $tblMatrix.DefaultView
         return
     }
-    $arrField = @($arrLine[0].PSObject.Properties.Name)
-    $intIndex = 0
-    foreach ($strField in $arrField) {
-        # DataTable column names: C0, C1 ... so a check Id never breaks a binding path.
-        [void]$tblMatrix.Columns.Add(('C{0}' -f $intIndex), [string])
-        $strHeader = $strField
-        if ($strField -eq 'ComputerName') {
-            $strHeader = 'Computer'
-        } elseif ($strField -eq 'Worst') {
-            $strHeader = 'Worst'
-        } else {
-            $objCheck = $arrAllCheck | Where-Object -FilterScript { $_.Id -eq $strField } | Select-Object -First 1
-            if ($null -ne $objCheck) {
-                $strHeader = $objCheck.Name
+    $arrCheckId = @($arrLine[0].PSObject.Properties.Name | Where-Object -FilterScript { @('ComputerName', 'Worst') -notcontains $_ })
+
+    [void]$tblMatrix.Columns.Add('Selected', [bool])
+    [void]$tblMatrix.Columns.Add('CanRepair', [bool])
+    [void]$tblMatrix.Columns.Add('HasFinding', [bool])
+    [void]$tblMatrix.Columns.Add('Computer', [string])
+    [void]$tblMatrix.Columns.Add('Search', [string])
+
+    $objTick = [Windows.Markup.XamlReader]::Parse(
+        '<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">' +
+        '<CheckBox IsChecked="{Binding [Selected], Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding [CanRepair]}" ' +
+        'HorizontalAlignment="Center" AutomationProperties.Name="Repair this computer" /></DataTemplate>')
+    $objColumn = New-Object -TypeName 'System.Windows.Controls.DataGridTemplateColumn'
+    $objColumn.Header = 'Repair'
+    $objColumn.CellTemplate = $objTick
+    $objColumn.SortMemberPath = 'Selected'
+    $hashUi['GridMatrix'].Columns.Add($objColumn)
+
+    $objColumn = New-Object -TypeName 'System.Windows.Controls.DataGridTextColumn'
+    $objColumn.Header = 'Computer'
+    $objColumn.Binding = New-Object -TypeName 'System.Windows.Data.Binding' -ArgumentList @('[Computer]')
+    $objColumn.SortMemberPath = 'Computer'
+    $objColumn.IsReadOnly = $true
+    $hashUi['GridMatrix'].Columns.Add($objColumn)
+
+    for ($i = 0; $i -lt $arrCheckId.Count; $i++) {
+        [void]$tblMatrix.Columns.Add(('C{0}' -f $i), [string])
+        [void]$tblMatrix.Columns.Add(('T{0}' -f $i), [string])
+        $strHeader = $arrCheckId[$i]
+        $objCheck = $script:arrAllCheck | Where-Object -FilterScript { $_.Id -eq $arrCheckId[$i] } | Select-Object -First 1
+        if ($null -ne $objCheck) {
+            $strHeader = $objCheck.Name
+        }
+        $hashUi['GridMatrix'].Columns.Add((New-UiStatusColumn -Index $i -Header $strHeader))
+    }
+
+    foreach ($objLine in $arrLine) {
+        $strComputer = [string]$objLine.ComputerName
+        $boolCanRepair = (@(Get-UiRepairRow -Computer $strComputer).Count -gt 0)
+        $boolSelected = $boolCanRepair
+        if ($hashTick.ContainsKey($strComputer)) {
+            $boolSelected = $boolCanRepair -and $hashTick[$strComputer]
+        }
+        $listSearch = New-Object -TypeName 'System.Collections.Generic.List[string]'
+        $listSearch.Add($strComputer)
+        $boolFinding = $false
+        $objNew = $tblMatrix.NewRow()
+        $objNew['Selected'] = $boolSelected
+        $objNew['CanRepair'] = $boolCanRepair
+        $objNew['Computer'] = $strComputer
+        for ($i = 0; $i -lt $arrCheckId.Count; $i++) {
+            $objResult = $script:hashLatest[('{0}|{1}' -f $strComputer, $arrCheckId[$i])]
+            if ($null -eq $objResult) {
+                continue
+            }
+            $strText = [string]$hashCellText[[string]$objResult.Status]
+            $objNew[('C{0}' -f $i)] = $strText
+            $objNew[('T{0}' -f $i)] = [string]$objResult.Finding
+            if (@('Pass', 'On demand') -notcontains $strText) {
+                $boolFinding = $true
+                $listSearch.Add(('{0} {1} {2}' -f $objResult.Check, $strText, $objResult.Finding))
             }
         }
-        if ($strField -eq 'ComputerName') {
-            $objColumn = New-Object -TypeName 'System.Windows.Controls.DataGridTextColumn'
-            $objColumn.Header = $strHeader
-            $objColumn.Binding = New-Object -TypeName 'System.Windows.Data.Binding' -ArgumentList @('[C0]')
-            $objColumn.SortMemberPath = 'C0'
-        } else {
-            $objColumn = New-UiStatusColumn -Field ('C{0}' -f $intIndex) -Header $strHeader
-        }
-        $hashUi['GridMatrix'].Columns.Add($objColumn)
-        $intIndex++
-    }
-    foreach ($objLine in $arrLine) {
-        $objNew = $tblMatrix.NewRow()
-        for ($i = 0; $i -lt $arrField.Count; $i++) {
-            $objNew[$i] = [string]$objLine.($arrField[$i])
-        }
+        $objNew['HasFinding'] = $boolFinding
+        $objNew['Search'] = ($listSearch -join ' ')
         $tblMatrix.Rows.Add($objNew)
     }
     $hashUi['GridMatrix'].ItemsSource = $tblMatrix.DefaultView
+}
+
+function Update-UiDetail {
+    # Every result of the selected computer that is not a pass, one paragraph for each.
+    $objView = $hashUi['GridMatrix'].SelectedItem
+    if ($null -eq $objView) {
+        $hashUi['TxtDetail'].Text = 'Select a computer to read its findings.'
+        return
+    }
+    $strComputer = [string]$objView['Computer']
+    $arrOpen = @($script:hashLatest.Values | Where-Object -FilterScript {
+            ($_.ComputerName -eq $strComputer) -and (@('Healthy', 'Repaired') -notcontains $_.Status)
+        } | Sort-Object -Property 'CheckId')
+    $listLine = New-Object -TypeName 'System.Collections.Generic.List[string]'
+    foreach ($objResult in $arrOpen) {
+        $strLine = '{0}: {1}. {2}' -f $objResult.Check, $hashCellText[[string]$objResult.Status], $objResult.Finding
+        if (-not [string]::IsNullOrEmpty([string]$objResult.ProposedFix)) {
+            $strLine = '{0} Fix: {1}' -f $strLine, $objResult.ProposedFix
+        }
+        $listLine.Add($strLine)
+    }
+    if ($listLine.Count -eq 0) {
+        $listLine.Add('Every check passed.')
+    }
+    $hashUi['TxtDetail'].Text = ('{0}{1}{2}' -f $strComputer, [Environment]::NewLine, ($listLine -join [Environment]::NewLine))
 }
 
 $script:arrRunCheckId = @()
@@ -248,10 +321,10 @@ function Set-UiBusy {
     if (-not $Busy) {
         $hashUi['BtnSetCred'].IsEnabled = [bool]$hashUi['CbAltCred'].IsChecked
     }
-    $hashUi['BtnRepair'].IsEnabled = (-not $Busy) -and ($tblResult.Rows.Count -gt 0)
+    $hashUi['BtnRepair'].IsEnabled = (-not $Busy) -and (@($script:hashLatest.Values | Where-Object -FilterScript { $_.CanRepair -and ($_.Status -ne 'Available') }).Count -gt 0)
     $hashUi['BtnExport'].IsEnabled = (-not $Busy) -and ($script:listResult.Count -gt 0)
     $hashUi['BtnCancel'].IsEnabled = $Busy
-    $hashUi['GridResult'].IsReadOnly = $Busy
+    $hashUi['GridMatrix'].IsReadOnly = $Busy
     if ($Busy) {
         $hashUi['BarProgress'].Visibility = 'Visible'
         $hashUi['BarProgress'].IsIndeterminate = $true
@@ -332,35 +405,32 @@ function Get-UiThrottle {
 }
 
 function Add-UiResultRow {
-    # Adds rows to the grid. A row for the same computer and check replaces the old row.
+    # A result for the same computer and check replaces the older one in the grid.
     param([object[]]$Row)
     foreach ($objRow in @($Row | Where-Object -FilterScript { $null -ne $_ })) {
         $script:listResult.Add($objRow)
-        $intKey = $script:listResult.Count - 1
-        $strFilter = ("Computer = '{0}' AND CheckId = '{1}'" -f ([string]$objRow.ComputerName).Replace("'", "''"), ([string]$objRow.CheckId).Replace("'", "''"))
-        foreach ($objOld in @($tblResult.Select($strFilter))) {
-            $tblResult.Rows.Remove($objOld)
-        }
-        [void]$tblResult.Rows.Add($false, $intKey, [string]$objRow.ComputerName, [string]$objRow.CheckId, [string]$objRow.Check, [string]$objRow.Status,
-            [string]$objRow.Finding, [string]$objRow.ProposedFix, [bool]$objRow.CanRepair, [string]$objRow.Mode, [int]$objRow.ExitCode)
+        $script:hashLatest[('{0}|{1}' -f $objRow.ComputerName, $objRow.CheckId)] = $objRow
     }
 }
 
 function Update-UiFilter {
+    if ($tblMatrix.Columns.Count -eq 0) {
+        return
+    }
     $listPart = New-Object -TypeName 'System.Collections.Generic.List[string]'
     $strText = $hashUi['TxtFilter'].Text.Trim()
     if ($strText.Length -gt 0) {
         # Escape the characters that RowFilter treats as special in a LIKE pattern.
         $strSafe = ($strText.Replace("'", "''") -replace '([\[\]\*%])', '[$1]')
-        $listPart.Add(("(Computer LIKE '*{0}*' OR Check LIKE '*{0}*' OR Status LIKE '*{0}*' OR Finding LIKE '*{0}*')" -f $strSafe))
+        $listPart.Add(("Search LIKE '*{0}*'" -f $strSafe))
     }
     if ([bool]$hashUi['CbOnlyIssues'].IsChecked) {
-        $listPart.Add("Status NOT IN ('Healthy', 'Repaired')")
+        $listPart.Add('HasFinding = True')
     }
     try {
-        $tblResult.DefaultView.RowFilter = ($listPart -join ' AND ')
+        $tblMatrix.DefaultView.RowFilter = ($listPart -join ' AND ')
     } catch {
-        $tblResult.DefaultView.RowFilter = ''
+        $tblMatrix.DefaultView.RowFilter = ''
     }
 }
 
@@ -464,13 +534,13 @@ function Complete-UiWork {
     $hashState = $hashWork.State
     $arrRow = @($hashState['Result'])
     if ($hashWork.Job.Kind -eq 'Scan') {
-        $tblResult.Rows.Clear()
+        $script:hashLatest.Clear()
         $script:listResult.Clear()
     }
     Add-UiResultRow -Row $arrRow
     Set-UiBusy -Busy $false
+    Update-UiMatrix -KeepSelection:($hashWork.Job.Kind -ne 'Scan')
     Update-UiFilter
-    Update-UiMatrix
 
     $intSeconds = [int]((Get-Date) - $hashWork.Started).TotalSeconds
     if (-not [string]::IsNullOrEmpty([string]$hashState['ErrorMsg'])) {
@@ -478,7 +548,6 @@ function Complete-UiWork {
         [void](Show-UiMessage -Text ('The run stopped: {0}' -f $hashState['ErrorMsg']) -Icon 'Error')
         return
     }
-    $arrNotHealthy = @($arrRow | Where-Object -FilterScript { $_ -and (@('Healthy', 'Repaired') -notcontains $_.Status) })
     $strKind = 'Scan'
     if ($hashWork.Job.Kind -ne 'Scan') {
         $strKind = 'Repair'
@@ -490,7 +559,8 @@ function Complete-UiWork {
     if ([bool]$hashState['Cancel']) {
         $strCancel = ' Cancelled before the end.'
     }
-    Set-UiStatus -Text ('{0} complete in {1} s. {2} row(s), {3} not healthy.{4}' -f $strKind, $intSeconds, $arrRow.Count, $arrNotHealthy.Count, $strCancel)
+    $intFinding = @($tblMatrix.Rows | Where-Object -FilterScript { [bool]$_['HasFinding'] }).Count
+    Set-UiStatus -Text ('{0} complete in {1} s. {2} computer(s), {3} with a finding.{4}' -f $strKind, $intSeconds, $tblMatrix.Rows.Count, $intFinding, $strCancel)
 }
 
 $timerWork = New-Object -TypeName 'System.Windows.Threading.DispatcherTimer'
@@ -570,15 +640,9 @@ $hashUi['BtnNoChecks'].Add_Click({ foreach ($objRow in $tblCheck.Rows) { $objRow
 $hashUi['TxtFilter'].Add_TextChanged({ Update-UiFilter })
 $hashUi['CbOnlyIssues'].Add_Click({ Update-UiFilter })
 
-$hashUi['BtnSelectRepairable'].Add_Click({
-        foreach ($objView in $tblResult.DefaultView) {
-            # An 'Available' row is an on-demand action: the user ticks it by hand.
-            if ([bool]$objView['CanRepair'] -and ([string]$objView['Status'] -ne 'Available')) {
-                $objView['Selected'] = $true
-            }
-        }
-    })
-$hashUi['BtnClearSelection'].Add_Click({ foreach ($objRow in $tblResult.Rows) { $objRow['Selected'] = $false } })
+$hashUi['BtnSelectRepairable'].Add_Click({ foreach ($objRow in $tblMatrix.Rows) { $objRow['Selected'] = [bool]$objRow['CanRepair'] } })
+$hashUi['BtnClearSelection'].Add_Click({ foreach ($objRow in $tblMatrix.Rows) { $objRow['Selected'] = $false } })
+$hashUi['GridMatrix'].Add_SelectionChanged({ Update-UiDetail })
 
 $hashUi['BtnScan'].Add_Click({
         $hashTarget = Get-UiTargetSetting
@@ -602,13 +666,12 @@ $hashUi['BtnScan'].Add_Click({
     })
 
 $hashUi['BtnRepair'].Add_Click({
-        $hashUi['GridResult'].CommitEdit()
-        $arrPick = @($tblResult.Rows | Where-Object -FilterScript { [bool]$_['Selected'] -and [bool]$_['CanRepair'] })
-        if ($arrPick.Count -eq 0) {
-            [void](Show-UiMessage -Text 'Tick the rows to repair in the Repair column. Only rows with an automatic repair can be ticked.' -Icon 'Information')
+        [void]$hashUi['GridMatrix'].CommitEdit()
+        $arrRows = @($tblMatrix.Rows | Where-Object -FilterScript { [bool]$_['Selected'] } | ForEach-Object -Process { Get-UiRepairRow -Computer ([string]$_['Computer']) })
+        if ($arrRows.Count -eq 0) {
+            [void](Show-UiMessage -Text 'Tick the computers to repair in the Repair column.' -Icon 'Information')
             return
         }
-        $arrRows = @($arrPick | ForEach-Object -Process { $script:listResult[[int]$_['Key']] })
         $boolWhatIf = [bool]$hashUi['CbDryRun'].IsChecked
         $listLine = New-Object -TypeName 'System.Collections.Generic.List[string]'
         foreach ($objGroup in @($arrRows | Group-Object -Property 'Check')) {
@@ -619,7 +682,7 @@ $hashUi['BtnRepair'].Add_Click({
             }
             $listLine.Add(('{0} on {1} computer(s): {2}' -f $objGroup.Name, $objGroup.Count, $strFix))
         }
-        $strIntro = 'Repair these rows? The scripts change the computers.'
+        $strIntro = 'Repair every finding on the ticked computers? The scripts change the computers.'
         if ($boolWhatIf) {
             $strIntro = 'Dry run: the scripts report what they would change and change nothing.'
         }

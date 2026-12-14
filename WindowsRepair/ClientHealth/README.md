@@ -1,11 +1,11 @@
 # Client Health (proof of concept)
 
-One tool that runs the Windows repair checks on many computers, shows the result as a grid, and repairs the rows that you select. It has a command line and a window. The checks are files in the [Checks](Checks/) folder: add a file to add a check (and a column), remove it to drop the check.
+One tool that runs the Windows repair checks on many computers, shows the result as a grid, and repairs what it finds. It has a command line and a window. The checks are files in the [Checks](Checks/) folder: add a file to add a check (and a column), remove it to drop the check.
 
 | File | Purpose |
 |---|---|
 | [Invoke-ClientHealth.ps1](Invoke-ClientHealth.ps1) | Command line: scan, report, then repair with `-Grid` (Out-GridView) or `-Repair`. |
-| [Start-ClientHealthGui.ps1](Start-ClientHealthGui.ps1) | Window (WPF): targets, credential, checks, scan, grid by computer and by row, repair, export. |
+| [Start-ClientHealthGui.ps1](Start-ClientHealthGui.ps1) | Window (WPF): targets, credential, checks, scan, one row for each computer, repair, export. |
 | [ClientHealthWindow.xaml](ClientHealthWindow.xaml) | Layout of the window. |
 | [ClientHealth.psm1](ClientHealth.psm1) | Shared code: targets, AD search, check loader, scan, repair, matrix, reports. |
 | [Checks/](Checks/) | The checks. One file for each check. |
@@ -24,8 +24,8 @@ Windows PowerShell 5.1 or PowerShell 7 on Windows. No module or DLL outside Wind
    - No target: the checks run on this computer. This is the form for ConfigMgr under SYSTEM. A target parameter or pipeline that is given but yields no computer stops the run with exit code 3.
 2. **Connection test.** One WinRM call goes to all targets at the same time. A computer that does not answer gets one `Unreachable` row and nothing else runs on it. A computer where the account is not an administrator gets an `Issue` row in the `Connection` column.
 3. **Scan.** Each check runs in check mode on the computers that answered. No check changes a computer in this mode. A script check fans out by itself (`-ComputerName`, `-Credential`, `-ThrottleLimit`); a script-block check runs through `Invoke-Command`.
-4. **Grid.** One row for each computer and check: status, finding, proposed fix, exit code. The window and the HTML report also show one row for each computer with one column for each check.
-5. **Repair.** Select rows. Each check's repair runs once for all its selected computers. `-WhatIf` (or **Dry run** in the window) reports what would change. `-Repair` and **Select repairable** skip `Available` rows (on-demand actions, for example the Windows Update reset). To run one, name its Id in `-RepairCheck` or tick the row. After a real repair, the repaired checks run again in check mode, and their rows replace the scan rows.
+4. **Grid.** The window shows one row for each computer and one column for each check: Pass, Fail, Restart, Not run, Error or Offline. The tooltip of a cell and the box below the grid give the finding. The command line shows one row for each computer and check; the HTML report shows both forms.
+5. **Repair.** In the window, every computer with a finding that can be repaired is ticked. **Repair ticked computers** repairs every such finding on them. On the command line, `-Repair` repairs the findings. Each check's repair runs once for all its selected computers. `-WhatIf` (or **Dry run** in the window) reports what would change. `Available` results (on-demand actions, for example the Windows Update reset) are not findings: `-Repair` skips them and the window does not run them. To run one, name its Id in `-RepairCheck`. After a real repair, the repaired checks run again in check mode, and their results replace the scan results.
 6. **Report.** CSV (all rows), CSV matrix (`-matrix.csv`), HTML (matrix, summaries, all rows) and JSON. Default folder: `%windir%\Logs\WindowsRepair\ClientHealth` under SYSTEM, else `Documents\ClientHealth`.
 
 A run with no console (SYSTEM, a ConfigMgr script or package) checks and reports. It repairs only when you give `-Repair`, and then it does not ask.

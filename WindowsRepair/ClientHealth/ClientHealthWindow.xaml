@@ -89,46 +89,26 @@
         <DockPanel>
             <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                 <Button x:Name="BtnScan" Content="Scan (no change)" IsDefault="True" />
-                <Button x:Name="BtnRepair" Content="Repair selected" IsEnabled="False" />
+                <Button x:Name="BtnRepair" Content="Repair ticked computers" IsEnabled="False" />
                 <CheckBox x:Name="CbDryRun" Content="Dry run (WhatIf)" VerticalAlignment="Center" Margin="0,0,16,0" />
                 <Button x:Name="BtnExport" Content="Export report" IsEnabled="False" />
                 <Button x:Name="BtnCancel" Content="Cancel" IsEnabled="False" />
             </WrapPanel>
             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button x:Name="BtnSelectRepairable" Content="Select all issues" />
-                    <Button x:Name="BtnClearSelection" Content="Clear selection" Margin="0" />
+                    <Button x:Name="BtnSelectRepairable" Content="Tick all with a finding" />
+                    <Button x:Name="BtnClearSelection" Content="Clear ticks" Margin="0" />
                 </StackPanel>
                 <TextBlock Text="Filter" VerticalAlignment="Center" Margin="0,0,6,0" />
-                <CheckBox x:Name="CbOnlyIssues" Content="Only rows that are not healthy" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,12,0" />
-                <TextBox x:Name="TxtFilter" AutomationProperties.Name="Filter rows by computer, check, status or finding" />
+                <CheckBox x:Name="CbOnlyIssues" Content="Only computers with a finding" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,12,0" />
+                <TextBox x:Name="TxtFilter" AutomationProperties.Name="Filter by computer name, check result or finding" />
             </DockPanel>
-            <TabControl x:Name="TabView">
-            <TabItem Header="By computer" AutomationProperties.Name="Results by computer, one column for each check">
-            <DataGrid x:Name="GridMatrix" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" IsReadOnly="True"
-                      SelectionMode="Extended" HeadersVisibility="Column" GridLinesVisibility="All" FrozenColumnCount="2"
-                      AutomationProperties.Name="Results by computer" />
-            </TabItem>
-            <TabItem Header="Details and repair" AutomationProperties.Name="One row for each computer and check">
-            <DataGrid x:Name="GridResult" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
-                      SelectionMode="Extended" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
-                      AlternationCount="0" IsReadOnly="False" AutomationProperties.Name="Results">
-                <DataGrid.RowStyle>
-                    <Style TargetType="DataGridRow">
-                        <Setter Property="Foreground" Value="#1B1B1B" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding Status}" Value="Healthy"><Setter Property="Background" Value="#E3F4E3" /></DataTrigger>
-                            <DataTrigger Binding="{Binding Status}" Value="Repaired"><Setter Property="Background" Value="#E3F4E3" /></DataTrigger>
-                            <DataTrigger Binding="{Binding Status}" Value="Issue"><Setter Property="Background" Value="#FFF1CC" /></DataTrigger>
-                            <DataTrigger Binding="{Binding Status}" Value="Available"><Setter Property="Background" Value="#FFF1CC" /></DataTrigger>
-                            <DataTrigger Binding="{Binding Status}" Value="RebootRequired"><Setter Property="Background" Value="#FFF1CC" /></DataTrigger>
-                            <DataTrigger Binding="{Binding Status}" Value="Error"><Setter Property="Background" Value="#FBDCDC" /></DataTrigger>
-                            <DataTrigger Binding="{Binding Status}" Value="RepairFailed"><Setter Property="Background" Value="#FBDCDC" /></DataTrigger>
-                            <DataTrigger Binding="{Binding Status}" Value="Unreachable"><Setter Property="Background" Value="#FBDCDC" /></DataTrigger>
-                            <DataTrigger Binding="{Binding Status}" Value="NotRun"><Setter Property="Background" Value="#ECECEC" /></DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </DataGrid.RowStyle>
+            <TextBox x:Name="TxtDetail" DockPanel.Dock="Bottom" Height="120" Margin="0,6,0,0" IsReadOnly="True" TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto" Text="Select a computer to read its findings."
+                     AutomationProperties.Name="Findings of the selected computer" />
+            <DataGrid x:Name="GridMatrix" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                      SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="All" FrozenColumnCount="2"
+                      AutomationProperties.Name="One row for each computer, one column for each check">
                 <DataGrid.CellStyle>
                     <Style TargetType="DataGridCell">
                         <Style.Triggers>
@@ -140,34 +120,7 @@
                         </Style.Triggers>
                     </Style>
                 </DataGrid.CellStyle>
-                <DataGrid.Columns>
-                    <DataGridTemplateColumn Header="Repair" Width="60" SortMemberPath="Selected">
-                        <DataGridTemplateColumn.CellTemplate>
-                            <DataTemplate>
-                                <CheckBox IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanRepair}"
-                                          HorizontalAlignment="Center" AutomationProperties.Name="Select this row for repair" />
-                            </DataTemplate>
-                        </DataGridTemplateColumn.CellTemplate>
-                    </DataGridTemplateColumn>
-                    <DataGridTextColumn Header="Computer" Binding="{Binding Computer}" IsReadOnly="True" Width="150" />
-                    <DataGridTextColumn Header="Check" Binding="{Binding Check}" IsReadOnly="True" Width="230" />
-                    <DataGridTextColumn Header="Status" Binding="{Binding Status}" IsReadOnly="True" Width="110" />
-                    <DataGridTextColumn Header="Finding" Binding="{Binding Finding}" IsReadOnly="True" Width="2*">
-                        <DataGridTextColumn.ElementStyle>
-                            <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap" /></Style>
-                        </DataGridTextColumn.ElementStyle>
-                    </DataGridTextColumn>
-                    <DataGridTextColumn Header="Proposed fix" Binding="{Binding ProposedFix}" IsReadOnly="True" Width="*">
-                        <DataGridTextColumn.ElementStyle>
-                            <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap" /></Style>
-                        </DataGridTextColumn.ElementStyle>
-                    </DataGridTextColumn>
-                    <DataGridTextColumn Header="Mode" Binding="{Binding Mode}" IsReadOnly="True" Width="70" />
-                    <DataGridTextColumn Header="Exit" Binding="{Binding ExitCode}" IsReadOnly="True" Width="50" />
-                </DataGrid.Columns>
             </DataGrid>
-            </TabItem>
-            </TabControl>
         </DockPanel>
     </DockPanel>
 </Window>
