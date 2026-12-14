@@ -2,6 +2,22 @@
 
 All notable changes to General Scripts are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **WindowsRepair/** -- nine check and repair scripts for Windows clients and servers. Each runs on this computer (ConfigMgr script, package program, task sequence step under SYSTEM) or on remote computers with `-ComputerName` (short name, NetBIOS name, FQDN, IP; WinRM). One result object for each computer, a CMTrace log on each target, `-WhatIf` on every change, and common exit codes (0, 1, 2, 3, 4, 3010).
+  - **Get-PendingRebootStatus.ps1** -- read-only pending restart report with the reasons.
+  - **Repair-RegistryPol.ps1** -- full `Registry.pol` parse; backup and rebuild of a corrupt file.
+  - **Reset-WindowsUpdateComponents.ps1** -- Windows Update client reset; optional default service security.
+  - **Repair-WmiRepository.ps1** -- verify, backup, salvage; optional DLL registration and MOF compile, reset and ConfigMgr client repair.
+  - **Repair-ComponentStore.ps1** -- DISM `/RestoreHealth` with a WIM, ESD, ISO or folder source, then SFC with the result from `CBS.log`.
+  - **Repair-DomainSecureChannel.ps1** -- secure channel check; `-Repair` resets it.
+  - **Find-OrphanedInstallerFiles.ps1** -- unused `.msi` and `.msp` files and missing packages in `%windir%\Installer`; `-MoveTo` and `-RestoreFrom`, never deletes.
+  - **Find-UnquotedExecutablePath.ps1** -- unquoted program paths with spaces (CWE-428) and missing programs in services, tasks, Uninstall strings, class commands, Run keys and Active Setup; `-Fix` with a JSON backup and `-RestoreFrom`.
+  - **Repair-TimeSync.ps1** -- time difference check and W32Time source for the role of the computer.
+- **WindowsRepair/ClientHealth/** (proof of concept) -- runs the checks on many computers and repairs the rows that you select. Targets: names or FQDNs, a TXT or CSV list, an AD group (nested groups included) or an OU (child OUs included); ActiveDirectory module or ADSI; optional alternate credential. One WinRM connection test, then each check in check mode; a grid by row and by computer (one column for each check); repair with `-WhatIf` and a check after the repair; CSV, HTML and JSON reports. `Invoke-ClientHealth.ps1` (command line, `-Grid` with Out-GridView) and `Start-ClientHealthGui.ps1` (WPF window). Drop-in checks: a script that follows the common contract, a `.psd1` definition or a `.check.ps1` script-block check in the `Checks` folder adds a check and a column. Checks for the ConfigMgr client cache (count, size, free space; clear removable content), Microsoft Policy Platform (registration, cached package, services, WMI namespace and classes; MSI repair and MOF compile) and Visual C++ runtimes (several versions inside one major version, ARP, Windows Installer and DLL versions that differ; report only).
+- **MECM/CI-CB/Maintenance/User-Profile-Cleanup/Invoke-UserProfileCleanupRemote.ps1** -- runs the profile cleanup on remote computers through WinRM (copies the two files, runs them, removes them). Report-only by default; `-Remove` to remove.
+
 ## [1.0.22] - 2026-12-08
 
 ### Added

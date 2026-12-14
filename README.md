@@ -19,6 +19,7 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | [Teams/](Teams/) | Tools for Microsoft Teams. |
 | [Registry/](Registry/) | Tools that search, clean or build registry data. |
 | [native-installers/](native-installers/) | Read-only metadata readers for Windows installer formats. |
+| [WindowsRepair/](WindowsRepair/) | Small check and repair scripts for Windows clients and servers. Each runs on this computer (ConfigMgr script, package, task sequence) or on remote computers with `-ComputerName`. [ClientHealth/](WindowsRepair/ClientHealth/) runs them on many computers with a grid and a repair step (proof of concept). |
 | [CHANGELOG.md](CHANGELOG.md) | History of the changes, newest first. |
 | [LICENSE](LICENSE) | MIT license. |
 | [.coderabbit.yaml](.coderabbit.yaml) | Settings for the CodeRabbit pull request review. |
@@ -75,7 +76,7 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | [CI-CB/.../New-AutorunDisableBaseline.ps1](MECM/CI-CB/Compliance/Autorun-Disable/New-AutorunDisableBaseline.ps1) | Disables Autorun/Autoplay on all drive types (`NoDriveTypeAutoRun = 255`). |
 | [CI-CB/.../New-RDPHardeningBaseline.ps1](MECM/CI-CB/Compliance/RDP-NLA-Encryption/New-RDPHardeningBaseline.ps1) | Requires RDP Network Level Authentication + TLS (`UserAuthentication = 1`, `SecurityLayer = 2`). |
 | [CI-CB/.../New-AcrobatAllToolsPaneFixBaseline.ps1](MECM/CI-CB/Configuration/Acrobat-AllToolsPane-Fix/New-AcrobatAllToolsPaneFixBaseline.ps1) | Temporary Adobe workaround for the Acrobat All Tools pane disappearing on Edit PDF (`FeatureLockDown\bGenCoverPagesLabelStrings = 1`). Retire after Adobe's patch. |
-| [CI-CB/Maintenance/User-Profile-Cleanup/](MECM/CI-CB/Maintenance/User-Profile-Cleanup/) | Profile cleanup in three forms that share one engine: a CI + baseline, a package + program on a recurring schedule, or a task sequence Run Command Line step. Each creator asks for a day count (30, 60, 90, ...) and puts it in the object names, e.g. `Maintenance: User Profile Cleanup - 90 Days`. Removes profiles unused for N days (folder, `NTUSER.DAT` hive, `ProfileList` key) plus orphaned `ProfileList` keys, `ProfileGuid` keys and profile folders. Never touches loaded profiles, the built-in Administrator or system profiles. Account include/exclude patterns, detect-only mode, stage-only / script-only export. |
+| [CI-CB/Maintenance/User-Profile-Cleanup/](MECM/CI-CB/Maintenance/User-Profile-Cleanup/) | Profile cleanup in three forms that share one engine: a CI + baseline, a package + program on a recurring schedule, or a task sequence Run Command Line step. Each creator asks for a day count (30, 60, 90, ...) and puts it in the object names, e.g. `Maintenance: User Profile Cleanup - 90 Days`. Removes profiles unused for N days (folder, `NTUSER.DAT` hive, `ProfileList` key) plus orphaned `ProfileList` keys, `ProfileGuid` keys and profile folders. Never touches loaded profiles, the built-in Administrator or system profiles. Account include/exclude patterns, detect-only mode, stage-only / script-only export. `Invoke-UserProfileCleanupRemote.ps1` runs it on remote computers through WinRM. |
 | [Collections/New-HTBasedCollections.ps1](MECM/Collections/New-HTBasedCollections.ps1) | Creates HT-Enabled / HT-Disabled query collections (WQL against `SMS_G_System_PROCESSOR`) used to target the bundled spec-exec baselines by Hyper-Threading state. |
 | [Collections/New-OSClassCollections.ps1](MECM/Collections/New-OSClassCollections.ps1) | Creates "Devices: Windows Clients" (ProductType 1) + "Devices: Windows Servers" (ProductType 2/3) query collections; deploy targets for per-OS-class baselines. |
 | [Collections/New-SpecExecTargetCollections.ps1](MECM/Collections/New-SpecExecTargetCollections.ps1) | Creates the 12 "SpecExec: ..." query collections -- {Workstations, Servers, Hyper-V Hosts} x {Intel, AMD} x {HT Enabled, HT Disabled} -- that map 1:1 to the `Registry/New-SpecExecBitmask.ps1` permutations. Preflights `SMS_G_System_SERVER_FEATURE` before creating anything. |
@@ -151,6 +152,20 @@ full guarantee and per-script details.
 | Script | Description |
 |---|---|
 | [New-TeamsChatRoom/](Teams/New-TeamsChatRoom/) | WinForms GUI that creates an empty private Team room or a named group chat with members from JSON. **Add from list...** resolves SAM/email lines via RSAT AD into persisted `users.json`. Auto-installs Graph + MicrosoftTeams; Graph first with Teams-module fallback. |
+
+## WindowsRepair
+
+| Script | Description |
+|---|---|
+| [Get-PendingRebootStatus.ps1](WindowsRepair/Get-PendingRebootStatus.ps1) | Reports whether a restart is pending, and why (CBS, Windows Update, file renames, rename, domain join, ConfigMgr client). Read-only. |
+| [Repair-RegistryPol.ps1](WindowsRepair/Repair-RegistryPol.ps1) | Reads the whole `Registry.pol` file. Backs up and rebuilds a corrupt file with `gpupdate /force`, then starts the ConfigMgr policy and scan cycles. |
+| [Reset-WindowsUpdateComponents.ps1](WindowsRepair/Reset-WindowsUpdateComponents.ps1) | Resets BITS, wuauserv, cryptsvc, `qmgr*.dat`, `SoftwareDistribution` and `catroot2`. Optional default service security. |
+| [Repair-WmiRepository.ps1](WindowsRepair/Repair-WmiRepository.ps1) | Verifies, backs up and salvages the WMI repository. Optional DLL registration and MOF compile, last-step reset and ConfigMgr client repair. |
+| [Repair-ComponentStore.ps1](WindowsRepair/Repair-ComponentStore.ps1) | DISM `/RestoreHealth` from Windows Update or a WIM, ESD, ISO or folder source, then `sfc /scannow` with the result from `CBS.log`. |
+| [Repair-DomainSecureChannel.ps1](WindowsRepair/Repair-DomainSecureChannel.ps1) | Checks the domain secure channel. `-Repair` resets it (`nltest /sc_reset`, then `Test-ComputerSecureChannel -Repair`). |
+| [Find-OrphanedInstallerFiles.ps1](WindowsRepair/Find-OrphanedInstallerFiles.ps1) | Finds unused `.msi` and `.msp` files in `%windir%\Installer` and missing packages. `-MoveTo` moves orphans out with a manifest; never deletes. |
+| [Find-UnquotedExecutablePath.ps1](WindowsRepair/Find-UnquotedExecutablePath.ps1) | Finds unquoted program paths with spaces (CWE-428) and missing programs in services, tasks, Uninstall strings, class commands, Run keys and Active Setup. `-Fix` quotes them with a backup. |
+| [Repair-TimeSync.ps1](WindowsRepair/Repair-TimeSync.ps1) | Measures the time difference and sets the W32Time source for the role of the computer, then resyncs. |
 
 ## Prerequisites
 

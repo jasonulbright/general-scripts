@@ -8,6 +8,7 @@ Removes stale and orphaned user profile data from Windows clients and servers. O
 | Package + program | `New-UserProfileCleanupPackage.ps1` | `Maintenance: User Profile Cleanup (Package) - 90 Days`, program `Clean up user profiles (90 days)`, optional required deployment on a recurring schedule | A scheduled run on a collection. |
 | Task sequence step | the same package | nothing more: add a Run Command Line step that uses the package | A cleanup inside an OS upgrade, refresh or maintenance task sequence. |
 | By hand | `Invoke-UserProfileCleanup.ps1` | nothing | One computer, or a different tool such as a scheduled task. |
+| Remote | `Invoke-UserProfileCleanupRemote.ps1` | nothing | Computers that you name, through WinRM (`-ComputerName` with a short name, NetBIOS name, FQDN or IP). Copies the two files to the target, runs them and removes them. Report-only by default; `-Remove` to remove. |
 
 ## What it cleans
 
