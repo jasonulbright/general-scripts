@@ -31,7 +31,9 @@ broken install can block `msiexec /fv`, or let it succeed while a later
      the entry and the MSI products that you select in a second list
      (products from the same publisher are shown first).
 3. Finds a full source package for each product, in this order:
-   1. the Burn package cache (`%ProgramData%\Package Cache`);
+   1. the Burn package cache (`%ProgramData%\Package Cache`, and the folder
+      that the WiX Burn policy value `PackageCache` or `CacheLocation` in
+      `HKLM\SOFTWARE\Policies\WiX\Burn` sets);
    2. vendor cache folders (`%ProgramData%\Citrix`, `%ProgramData%\VMware`)
       and the folders in `-AdditionalSourcePath`;
    3. the source list of the product.
@@ -51,7 +53,10 @@ broken install can block `msiexec /fv`, or let it succeed while a later
      Features, UpgradeCodes, Patches and Dependencies keys, the
      `UserData\S-1-5-18` Products and Patches keys, and the values of each
      component key that belong to the products;
-   - `source\`, `patches\`, `bundle\`: the full packages;
+   - `source\`, `patches\`, `bundle\`: the full packages, and next to each
+     MSI package the transform files (`.mst`) that the product lists;
+   - `installer\`: the cached transforms and icons of each product from
+     `%windir%\Installer\{ProductCode}`;
    - `Repair-Install.ps1`, `Repair-Remove.ps1` and a copy of this script.
 
 ### Repair (on the broken computer)
@@ -75,9 +80,17 @@ Both scripts:
    computer is not the captured folder, the paths are changed to the local
    folder. A component value that already exists with another path is kept
    and logged.
-5. Put back missing package cache files, cached patches and the cached
-   bundle program.
-6. Add the kit folders as the first source of each product and patch.
+5. Put back missing package cache files, cached patches, cached transforms
+   and icons, and the cached bundle program. Existing files are not
+   changed.
+6. Register the kit folders in the source list of each product and patch
+   through the Windows Installer automation interface
+   (`Installer.Product` and `Installer.Patch`, machine context): add the
+   folder as network source 1, set the package name when it differs, and
+   set the folder as the last used source. Windows Installer checks the
+   last used source first. The script does not write the source list keys
+   itself. When Windows Installer does not accept the source, the repair of
+   that product does not run and the step reports `Failed`.
 7. Run `msiexec /fvomus <ProductCode> /qn /norestart /l*v <log>` for each
    product.
 
@@ -127,6 +140,20 @@ time of the backup are not removed.
 - Use a kit only on Windows with the same bitness as the capture computer.
 - A package with uncompressed files needs its whole source folder, and the
   script copies all of that folder.
+- On Windows 11 version 24H2 on Arm64, Windows Installer replaces known
+  redistributables (for example Visual C++ runtimes and MFC) in
+  `C:\Windows` only when the installed file is older, even with
+  `/fvomus`. A damaged file of the same version is not replaced there.
+- The `SearchOrder` policy of Windows Installer can change the order of
+  source types. The kit folders are network sources.
+- The kit writes registry data from its capture. Windows Installer has no
+  interface to write product registration, so this part is a direct
+  registry write. The keys are internal to Windows Installer and their
+  layout can change in a later Windows version.
+- Repair mode puts back cached files only when they are missing.
+  Microsoft states that cached Windows Installer files are unique to each
+  computer. A kit made on another computer can still repair the product,
+  because `/fv` caches the package again from the kit source.
 
 ## Requirements
 
@@ -138,3 +165,21 @@ Windows PowerShell 5.1 or PowerShell 7, 64-bit, in an elevated session.
 - [Product.SourceListAddSource method](https://learn.microsoft.com/windows/win32/msi/product-sourcelistaddsource)
 - [MsiSourceListAddSourceExW function](https://learn.microsoft.com/windows/win32/api/msi/nf-msi-msisourcelistaddsourceexw)
 - [Installer.ProductInfo property](https://learn.microsoft.com/windows/win32/msi/installer-productinfo)
+- [REINSTALLMODE property](https://learn.microsoft.com/windows/win32/msi/reinstallmode)
+- [Source Resiliency](https://learn.microsoft.com/windows/win32/msi/source-resiliency)
+- [Product object](https://learn.microsoft.com/windows/win32/msi/product-object)
+- [Patch object](https://learn.microsoft.com/windows/win32/msi/patch-object)
+- [Product.SourceListInfo property](https://learn.microsoft.com/windows/win32/msi/product-sourcelistinfo)
+- [MsiSourceListSetInfoW function](https://learn.microsoft.com/windows/win32/api/msi/nf-msi-msisourcelistsetinfow)
+- [Package Codes](https://learn.microsoft.com/windows/win32/msi/package-codes)
+- [TRANSFORMS property](https://learn.microsoft.com/windows/win32/msi/transforms)
+- [Secured Transforms](https://learn.microsoft.com/windows/win32/msi/secured-transforms)
+- [Installation Context](https://learn.microsoft.com/windows/win32/msi/installation-context)
+- [Windows Installer Best Practices](https://learn.microsoft.com/windows/win32/msi/windows-installer-best-practices)
+- [Missing Windows Installer cache requires a computer rebuild](https://learn.microsoft.com/troubleshoot/windows-client/application-management/missing-windows-installer-cache)
+
+## WiX documentation
+
+- [Redirect the package cache using registry-based policy](https://devblogs.microsoft.com/setup/redirect-the-package-cache-using-registry-based-policy/)
+- [Allow administrators and users to redefine the payload cache locations](https://wixtoolset.org/docs/development/wips/allow-administrators-and-users-to-redefine-the-payload-cache-locations)
+- [Packaging caching in Burn](https://devblogs.microsoft.com/setup/packaging-caching-in-burn/)

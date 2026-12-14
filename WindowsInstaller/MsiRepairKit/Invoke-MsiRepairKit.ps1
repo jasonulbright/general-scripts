@@ -15,7 +15,8 @@
 #     publisher.
 #
 # For each product the script finds a full source package. It searches the
-# Burn package cache, the vendor cache folders and the folders that you give,
+# Burn package cache (also a cache folder that WiX Burn policy sets), the
+# vendor cache folders and the folders that you give,
 # and the product source list, in that order. It never uses the cached copy in
 # the Windows Installer folder, because embedded cabinets are removed from
 # that copy. If one product or patch has no usable source, the script names it
@@ -28,7 +29,10 @@
 #     products (Uninstall, Installer\Products, Features, UpgradeCodes,
 #     Dependencies, Patches, UserData\S-1-5-18 Products and Patches, and the
 #     values of each component key that belong to a product);
-#   - source\, patches\, bundle\: the full packages;
+#   - source\, patches\, bundle\: the full packages, and next to each MSI
+#     package the transform files that the product lists;
+#   - installer\: the cached transforms and icons of each product from
+#     %windir%\Installer\{ProductCode};
 #   - Repair-Install.ps1 and Repair-Remove.ps1: the two repair scripts;
 #   - a copy of this script, which the two repair scripts call.
 #
@@ -36,11 +40,14 @@
 # or Repair-Remove.ps1. It checks the file hashes, the product versions and
 # the patch level against the manifest and stops when one is different. It
 # saves the current registry data of the products, writes the known-good
-# registry data, puts back missing package cache files, adds the kit folders
-# to the source lists, and runs msiexec /fvomus for each product with a
-# verbose log. The Remove action then uninstalls the application: through the
-# bundle or the setup program when the kit has one, then msiexec /x for each
-# product that is still installed.
+# registry data, puts back missing package cache files and cached transforms,
+# adds the kit folders to the source lists through the Windows Installer
+# automation interface and makes each one the last used source, and runs
+# msiexec /fvomus for each product with a verbose log. A product whose source
+# list change fails is not repaired and the step reports Failed. The Remove
+# action then uninstalls the application: through the bundle or the setup
+# program when the kit has one, then msiexec /x for each product that is still
+# installed.
 #
 # Component key paths contain install folders. When the install folder of a
 # product on the broken computer is not the captured folder, repair changes
@@ -127,7 +134,7 @@
 # Restore mode returns nothing.
 #
 # .NOTES
-# Version: 1.0.20261213.0
+# Version: 1.0.20261214.0
 # Requires an elevated session and 64-bit PowerShell on 64-bit Windows.
 # Runs on Windows PowerShell 5.1 and PowerShell 7.
 # Only per-machine installations are supported.
@@ -977,7 +984,8 @@ function Invoke-ComMember {
     # The method or property name.
     #
     # .PARAMETER MemberType
-    # InvokeMethod or GetProperty.
+    # InvokeMethod, GetProperty or SetProperty. For SetProperty, the last
+    # item of ArgumentList is the new value.
     #
     # .PARAMETER ArgumentList
     # The arguments.
@@ -993,7 +1001,7 @@ function Invoke-ComMember {
     #
     # .NOTES
     # This function is private to this script; its contract is internal.
-    # Version: 1.0.20261213.0
+    # Version: 1.0.20261214.0
     [CmdletBinding()]
     [OutputType([object])]
     param (
@@ -1004,7 +1012,7 @@ function Invoke-ComMember {
         [string]$Name,
 
         [Parameter(Mandatory = $true)]
-        [ValidateSet('InvokeMethod', 'GetProperty')]
+        [ValidateSet('InvokeMethod', 'GetProperty', 'SetProperty')]
         [string]$MemberType,
 
         [AllowNull()]
@@ -1699,8 +1707,9 @@ function Get-MsiProductRecord {
     # Reads the registry data of a per-machine Windows Installer product.
     #
     # .DESCRIPTION
-    # Returns the names, version, package code, package name, install
-    # folder, source list, Uninstall keys and patches of the product.
+    # Returns the names, version, package code, package name, transforms
+    # list, install folder, source list, Uninstall keys and patches of the
+    # product.
     # Throws when the product has no per-machine registration.
     #
     # .PARAMETER ProductCode
@@ -1717,7 +1726,7 @@ function Get-MsiProductRecord {
     #
     # .NOTES
     # This function is private to this script; its contract is internal.
-    # Version: 1.0.20261213.0
+    # Version: 1.0.20261214.0
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param (
@@ -1782,6 +1791,7 @@ function Get-MsiProductRecord {
         Publisher = [string](Get-RegistryValueData -Path $strProps -Name 'Publisher')
         PackageCode = ConvertFrom-PackedGuid -PackedGuid ([string](Get-RegistryValueData -Path $strClassesProduct -Name 'PackageCode'))
         PackageName = [string](Get-RegistryValueData -Path $strSourceList -Name 'PackageName')
+        Transforms = [string](Get-RegistryValueData -Path $strClassesProduct -Name 'Transforms')
         LocalPackage = [string](Get-RegistryValueData -Path $strProps -Name 'LocalPackage')
         InstallLocation = Get-NormalizedFolder -Path $strInstallLocation
         SourceFolders = $listSourceFolder.ToArray()
@@ -1939,6 +1949,55 @@ function Get-ComponentValueEntry {
 
 
 #region Source finder
+function Get-PackageCacheRoot {
+    # .SYNOPSIS
+    # Returns the Burn package cache folders that exist on this computer.
+    #
+    # .DESCRIPTION
+    # Returns the default folder %ProgramData%\Package Cache and each folder
+    # that a WiX Burn policy sets in HKLM\SOFTWARE\Policies\WiX\Burn. WiX
+    # 3.9 and later read the value PackageCache. The WiX payload cache
+    # design documents the value CacheLocation. A folder that does not exist
+    # is skipped. Each folder is returned one time, with a trailing
+    # backslash.
+    #
+    # .EXAMPLE
+    # @(Get-PackageCacheRoot)
+    #
+    # .INPUTS
+    # None.
+    #
+    # .OUTPUTS
+    # [System.String] One folder for each existing package cache.
+    #
+    # .NOTES
+    # This function is private to this script; its contract is internal.
+    # Version: 1.0.20261214.0
+    [CmdletBinding()]
+    [OutputType([string])]
+    param ()
+
+    $listCandidate = New-Object -TypeName 'System.Collections.Generic.List[string]'
+    $listCandidate.Add((Join-Path -Path $env:ProgramData -ChildPath 'Package Cache'))
+    foreach ($strName in @('PackageCache', 'CacheLocation')) {
+        $strValue = [string](Get-RegistryValueData -Path 'SOFTWARE\Policies\WiX\Burn' -Name $strName)
+        if (-not [string]::IsNullOrWhiteSpace($strValue)) {
+            $listCandidate.Add([Environment]::ExpandEnvironmentVariables($strValue))
+        }
+    }
+    $hashsetSeen = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($strFolder in $listCandidate) {
+        if (-not (Test-Path -LiteralPath $strFolder -PathType Container)) {
+            continue
+        }
+        $strNormal = Get-NormalizedFolder -Path $strFolder
+        if ($hashsetSeen.Add($strNormal)) {
+            $strNormal
+        }
+    }
+}
+
+
 function Get-VendorCacheRoot {
     # .SYNOPSIS
     # Returns the vendor cache folders that exist on this computer.
@@ -1980,7 +2039,8 @@ function Find-MsiProductSource {
     # Finds a full source package for an installed product.
     #
     # .DESCRIPTION
-    # Searches, in this order: the Burn package cache (folders named for the
+    # Searches, in this order: the Burn package caches that
+    # Get-PackageCacheRoot returns (folders named for the
     # product code, source list folders in the cache, and files with the
     # package name), the vendor cache folders and AdditionalSourcePath (files
     # with the package name, then every MSI file in AdditionalSourcePath),
@@ -2007,7 +2067,7 @@ function Find-MsiProductSource {
     #
     # .NOTES
     # This function is private to this script; its contract is internal.
-    # Version: 1.0.20261213.0
+    # Version: 1.0.20261214.0
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param (
@@ -2019,11 +2079,10 @@ function Find-MsiProductSource {
     )
 
     $listCandidate = New-Object -TypeName 'System.Collections.Generic.List[pscustomobject]'
-    $strPackageCache = Join-Path -Path $env:ProgramData -ChildPath 'Package Cache'
-    $strPackageCacheNormal = Get-NormalizedFolder -Path $strPackageCache
     $strPackageName = [string]$Product.PackageName
 
-    if (Test-Path -LiteralPath $strPackageCache -PathType Container) {
+    foreach ($strPackageCache in @(Get-PackageCacheRoot)) {
+        $strPackageCacheNormal = $strPackageCache
         foreach ($objFolder in @(Get-ChildItem -LiteralPath $strPackageCache -Directory -ErrorAction SilentlyContinue)) {
             if ($objFolder.Name.StartsWith([string]$Product.ProductCode, [StringComparison]::OrdinalIgnoreCase)) {
                 foreach ($objFile in @(Get-ChildItem -LiteralPath $objFolder.FullName -Filter '*.msi' -File -Recurse -ErrorAction SilentlyContinue)) {
@@ -2117,7 +2176,7 @@ function Find-MspPatchSource {
     #
     # .NOTES
     # This function is private to this script; its contract is internal.
-    # Version: 1.0.20261213.0
+    # Version: 1.0.20261214.0
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param (
@@ -2126,8 +2185,7 @@ function Find-MspPatchSource {
     )
 
     $listCandidate = New-Object -TypeName 'System.Collections.Generic.List[pscustomobject]'
-    $strPackageCache = Join-Path -Path $env:ProgramData -ChildPath 'Package Cache'
-    if (Test-Path -LiteralPath $strPackageCache -PathType Container) {
+    foreach ($strPackageCache in @(Get-PackageCacheRoot)) {
         foreach ($objFolder in @(Get-ChildItem -LiteralPath $strPackageCache -Directory -ErrorAction SilentlyContinue)) {
             if ($objFolder.Name.StartsWith([string]$Patch.PatchCode, [StringComparison]::OrdinalIgnoreCase)) {
                 foreach ($objFile in @(Get-ChildItem -LiteralPath $objFolder.FullName -Filter '*.msp' -File -Recurse -ErrorAction SilentlyContinue)) {
@@ -2384,7 +2442,7 @@ function New-MsiRepairKit {
     #
     # .NOTES
     # This function is private to this script; its contract is internal.
-    # Version: 1.0.20261213.0
+    # Version: 1.0.20261214.0
     [CmdletBinding()]
     [OutputType([string])]
     param (
@@ -2636,6 +2694,50 @@ function New-MsiRepairKit {
             }
         }
 
+        # Windows Installer keeps the transforms and icons of a per-machine
+        # product in %windir%\Installer\{ProductCode}. A missing transform
+        # blocks a maintenance installation, so the kit keeps a copy.
+        $strKitInstallerFolder = ''
+        $strInstallerFolder = Join-Path -Path $env:SystemRoot -ChildPath ('Installer\' + $objProduct.ProductCode)
+        if ((Test-Path -LiteralPath $strInstallerFolder -PathType Container) -and (@(Get-ChildItem -LiteralPath $strInstallerFolder -File -Recurse -ErrorAction SilentlyContinue).Count -gt 0)) {
+            $strKitInstallerFolder = 'installer\' + $objProduct.ProductCode
+            Write-KitLog -Message ('Copying the cached transforms and icons of {0}.' -f $objProduct.ProductName)
+            foreach ($objRecord in @(Copy-KitFolder -SourceFolder $strInstallerFolder -KitRoot $strKitRoot -RelativeFolder $strKitInstallerFolder)) {
+                $listFile.Add($objRecord)
+            }
+        }
+        # A secure-at-source transform is restored from the root of the
+        # package source. Put each listed transform file next to the package
+        # in the kit.
+        foreach ($strTransform in @(([string]$objProduct.Transforms).Split(';'))) {
+            $strItem = $strTransform.Trim().TrimStart('@', '|')
+            if ([string]::IsNullOrEmpty($strItem) -or $strItem.StartsWith(':')) {
+                continue
+            }
+            $strLeaf = Split-Path -Path $strItem -Leaf
+            $strKitTransform = Join-Path -Path $strRelativeFolder -ChildPath $strLeaf
+            if (Test-Path -LiteralPath (Join-Path -Path $strKitRoot -ChildPath $strKitTransform) -PathType Leaf) {
+                continue
+            }
+            $listTransformCandidate = New-Object -TypeName 'System.Collections.Generic.List[string]'
+            if ([System.IO.Path]::IsPathRooted($strItem)) {
+                $listTransformCandidate.Add($strItem)
+            }
+            $listTransformCandidate.Add((Join-Path -Path $strInstallerFolder -ChildPath $strLeaf))
+            $listTransformCandidate.Add((Join-Path -Path $strSourceFolder -ChildPath $strLeaf))
+            $boolCopied = $false
+            foreach ($strCandidate in $listTransformCandidate) {
+                if (Test-Path -LiteralPath $strCandidate -PathType Leaf) {
+                    $listFile.Add((Copy-KitFile -SourcePath $strCandidate -KitRoot $strKitRoot -RelativePath $strKitTransform))
+                    $boolCopied = $true
+                    break
+                }
+            }
+            if (-not $boolCopied) {
+                Write-KitLog -Message ('{0}: the transform {1} was not found. A repair that needs it can fail.' -f $objProduct.ProductName, $strItem) -Level Warning
+            }
+        }
+
         $listManifestPatch = New-Object -TypeName 'System.Collections.Generic.List[pscustomobject]'
         foreach ($objPatch in @($objProduct.Patches)) {
             $objPatchSource = $hashtablePatchSource[$objPatch.PatchCode]
@@ -2670,6 +2772,8 @@ function New-MsiRepairKit {
                 Publisher = $objProduct.Publisher
                 PackageCode = $objProduct.PackageCode
                 PackageName = $strPackageName
+                Transforms = [string]$objProduct.Transforms
+                KitInstallerFolder = $strKitInstallerFolder
                 UpgradeCode = $strUpgradeCode
                 InstallLocation = $objProduct.InstallLocation
                 UninstallKeys = @($objProduct.UninstallKeys)
@@ -3139,12 +3243,21 @@ function Invoke-ProcessStep {
 
 function Add-KitSourceListEntry {
     # .SYNOPSIS
-    # Adds a kit folder as the first network source of a product or patch.
+    # Registers a kit folder as the first network source of a product or
+    # patch.
     #
     # .DESCRIPTION
-    # Uses Product.SourceListAddSource or Patch.SourceListAddSource of the
-    # Windows Installer automation interface in the machine context. When
-    # that fails, adds the folder to the Net subkey of the source list.
+    # Uses the Product object or the Patch object of the Windows Installer
+    # automation interface in the machine context:
+    # Installer.Product(ProductCode, Null, 4) or
+    # Installer.Patch(PatchCode, ProductCode, '', 4). Calls
+    # SourceListAddSource with the network type and index 1, then sets
+    # SourceListInfo('LastUsedSource') to 'n;' and the folder, because the
+    # installer checks the last used source first. When the registered
+    # package name differs from the file in the kit, also sets
+    # SourceListInfo('PackageName'). The function does not write the source
+    # list keys in the registry. When the automation interface fails, it
+    # logs the error and returns $false.
     #
     # .PARAMETER ProductCode
     # The product code.
@@ -3155,20 +3268,24 @@ function Add-KitSourceListEntry {
     # .PARAMETER Folder
     # The folder to add.
     #
+    # .PARAMETER PackageName
+    # The file name of the package in the folder, or an empty string.
+    #
     # .EXAMPLE
-    # Add-KitSourceListEntry -ProductCode '{X}' -PatchCode '' -Folder 'D:\Kit\source\{X}\'
+    # Add-KitSourceListEntry -ProductCode '{X}' -PatchCode '' -Folder 'D:\Kit\source\{X}\' -PackageName 'a.msi'
     #
     # .INPUTS
     # None.
     #
     # .OUTPUTS
-    # None.
+    # [System.Boolean] $true when the source list has the folder, or when
+    # WhatIf skipped the change. $false when the change failed.
     #
     # .NOTES
     # This function is private to this script; its contract is internal.
-    # Version: 1.0.20261213.0
+    # Version: 1.0.20261214.0
     [CmdletBinding()]
-    [OutputType([void])]
+    [OutputType([bool])]
     param (
         [Parameter(Mandatory = $true)]
         [string]$ProductCode,
@@ -3177,7 +3294,10 @@ function Add-KitSourceListEntry {
         [string]$PatchCode = '',
 
         [Parameter(Mandatory = $true)]
-        [string]$Folder
+        [string]$Folder,
+
+        [AllowEmptyString()]
+        [string]$PackageName = ''
     )
 
     $strFolder = Get-NormalizedFolder -Path $Folder
@@ -3185,65 +3305,50 @@ function Add-KitSourceListEntry {
     if (-not [string]::IsNullOrEmpty($PatchCode)) {
         $strTarget = $PatchCode
     }
-    if (-not $script:objCmdlet.ShouldProcess($strTarget, ('Add the source {0}' -f $strFolder))) {
-        return
+    if (-not $script:objCmdlet.ShouldProcess($strTarget, ('Add the source {0} and make it the last used source' -f $strFolder))) {
+        return $true
     }
     $objInstaller = $null
-    $objCollection = $null
     $objItem = $null
     try {
         $objInstaller = New-Object -ComObject 'WindowsInstaller.Installer'
         if ([string]::IsNullOrEmpty($PatchCode)) {
-            $objCollection = Invoke-ComMember -ComObject $objInstaller -Name 'ProductsEx' -MemberType 'GetProperty' -ArgumentList @($ProductCode, '', $script:intContextMachine)
-            $objItem = Invoke-ComMember -ComObject $objCollection -Name 'Item' -MemberType 'GetProperty' -ArgumentList @(0)
-        } else {
-            $objCollection = Invoke-ComMember -ComObject $objInstaller -Name 'PatchesEx' -MemberType 'GetProperty' -ArgumentList @($ProductCode, '', $script:intContextMachine, $script:intPatchStateAll)
-            $intCount = [int](Invoke-ComMember -ComObject $objCollection -Name 'Count' -MemberType 'GetProperty')
-            for ($intIndex = 0; $intIndex -lt $intCount; $intIndex++) {
-                $objCandidate = Invoke-ComMember -ComObject $objCollection -Name 'Item' -MemberType 'GetProperty' -ArgumentList @($intIndex)
-                $strCode = [string](Invoke-ComMember -ComObject $objCandidate -Name 'PatchCode' -MemberType 'GetProperty')
-                if ($strCode -eq $PatchCode) {
-                    $objItem = $objCandidate
-                    break
-                }
-                Remove-ComReference -ComObject @($objCandidate)
+            try {
+                $objItem = Invoke-ComMember -ComObject $objInstaller -Name 'Product' -MemberType 'GetProperty' -ArgumentList @($ProductCode, $null, $script:intContextMachine)
+            } catch {
+                # An empty argument did not act as a null user SID. Send a
+                # null variant.
+                Write-Debug -Message ('Add-KitSourceListEntry: {0}' -f $_.Exception.Message)
+                $objItem = Invoke-ComMember -ComObject $objInstaller -Name 'Product' -MemberType 'GetProperty' -ArgumentList @($ProductCode, [System.DBNull]::Value, $script:intContextMachine)
             }
+        } else {
+            $objItem = Invoke-ComMember -ComObject $objInstaller -Name 'Patch' -MemberType 'GetProperty' -ArgumentList @($PatchCode, $ProductCode, '', $script:intContextMachine)
         }
         if ($null -eq $objItem) {
-            throw ('Windows Installer does not list {0}.' -f $strTarget)
+            throw ('Windows Installer returned no object for {0}.' -f $strTarget)
         }
         [void](Invoke-ComMember -ComObject $objItem -Name 'SourceListAddSource' -MemberType 'InvokeMethod' -ArgumentList @($script:intSourceTypeNetwork, $strFolder, 1))
-        Write-KitLog -Message ('Source list of {0}: added {1}' -f $strTarget, $strFolder)
-        return
-    } catch {
-        Write-Debug -Message ('Add-KitSourceListEntry: {0}' -f $_.Exception.Message)
-        Write-KitLog -Message ('The automation interface could not add the source of {0} ({1}). Writing the source list key.' -f $strTarget, $_.Exception.Message) -Level Warning
-    } finally {
-        Remove-ComReference -ComObject @($objItem, $objCollection, $objInstaller)
-    }
-
-    $strNetPath = $script:strClassesInstaller + '\Products\' + (ConvertTo-PackedGuid -Guid $ProductCode) + '\SourceList\Net'
-    if (-not [string]::IsNullOrEmpty($PatchCode)) {
-        $strNetPath = $script:strClassesInstaller + '\Patches\' + (ConvertTo-PackedGuid -Guid $PatchCode) + '\SourceList\Net'
-    }
-    $objKey = $script:objHklm.CreateSubKey($strNetPath)
-    try {
-        $intHighest = 0
-        foreach ($strName in $objKey.GetValueNames()) {
-            $intNumber = 0
-            if ([int]::TryParse($strName, [ref]$intNumber)) {
-                if ($intNumber -gt $intHighest) {
-                    $intHighest = $intNumber
-                }
-                if ([string]::Equals((Get-NormalizedFolder -Path ([string]$objKey.GetValue($strName, ''))), $strFolder, [StringComparison]::OrdinalIgnoreCase)) {
-                    return
-                }
+        if (-not [string]::IsNullOrEmpty($PackageName)) {
+            $strRegistered = [string](Invoke-ComMember -ComObject $objItem -Name 'SourceListInfo' -MemberType 'GetProperty' -ArgumentList @('PackageName'))
+            if (-not [string]::Equals($strRegistered, $PackageName, [StringComparison]::OrdinalIgnoreCase)) {
+                [void](Invoke-ComMember -ComObject $objItem -Name 'SourceListInfo' -MemberType 'SetProperty' -ArgumentList @('PackageName', $PackageName))
+                Write-KitLog -Message ('Source list of {0}: package name {1} (was {2})' -f $strTarget, $PackageName, $strRegistered)
             }
         }
-        $objKey.SetValue(($intHighest + 1).ToString([System.Globalization.CultureInfo]::InvariantCulture), $strFolder, [Microsoft.Win32.RegistryValueKind]::ExpandString)
-        Write-KitLog -Message ('Source list of {0}: added {1} to the registry' -f $strTarget, $strFolder)
+        [void](Invoke-ComMember -ComObject $objItem -Name 'SourceListInfo' -MemberType 'SetProperty' -ArgumentList @('LastUsedSource', ('n;' + $strFolder)))
+        $strLastUsed = [string](Invoke-ComMember -ComObject $objItem -Name 'SourceListInfo' -MemberType 'GetProperty' -ArgumentList @('LastUsedSource'))
+        Write-KitLog -Message ('Source list of {0}: added {1}; last used source is now {2}' -f $strTarget, $strFolder, $strLastUsed)
+        return $true
+    } catch {
+        Write-Debug -Message ('Add-KitSourceListEntry: {0}' -f $_.Exception.Message)
+        $strMessage = $_.Exception.Message
+        if ($null -ne $_.Exception.InnerException) {
+            $strMessage = $_.Exception.InnerException.Message
+        }
+        Write-KitLog -Message ('Windows Installer could not add the source of {0}: {1}' -f $strTarget, $strMessage) -Level Warning
+        return $false
     } finally {
-        $objKey.Close()
+        Remove-ComReference -ComObject @($objItem, $objInstaller)
     }
 }
 
@@ -3342,7 +3447,7 @@ function Invoke-MsiRepairKitAction {
     #
     # .NOTES
     # This function is private to this script; its contract is internal.
-    # Version: 1.0.20261213.0
+    # Version: 1.0.20261214.0
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param (
@@ -3518,6 +3623,10 @@ function Invoke-MsiRepairKitAction {
         if (([string]$objProduct.SourceOrigin -eq 'PackageCache') -and (-not [string]::IsNullOrEmpty([string]$objProduct.OriginalSourceFolder))) {
             Restore-KitFile -KitFolder $strKitFolder -TargetFolder ([string]$objProduct.OriginalSourceFolder)
         }
+        $objInstallerProperty = $objProduct.PSObject.Properties['KitInstallerFolder']
+        if (($null -ne $objInstallerProperty) -and (-not [string]::IsNullOrEmpty([string]$objInstallerProperty.Value))) {
+            Restore-KitFile -KitFolder (Join-Path -Path $strKitRoot -ChildPath ([string]$objInstallerProperty.Value)) -TargetFolder (Join-Path -Path $env:SystemRoot -ChildPath ('Installer\' + [string]$objProduct.ProductCode))
+        }
         foreach ($objPatch in @($objProduct.Patches)) {
             $strLocal = [string]$objPatch.LocalPackage
             if ((-not [string]::IsNullOrEmpty($strLocal)) -and (-not (Test-Path -LiteralPath $strLocal -PathType Leaf))) {
@@ -3535,16 +3644,30 @@ function Invoke-MsiRepairKitAction {
         }
     }
 
+    $hashsetSourceFailed = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
     foreach ($objProduct in $arrProduct) {
-        Add-KitSourceListEntry -ProductCode ([string]$objProduct.ProductCode) -Folder (Join-Path -Path $strKitRoot -ChildPath ([string]$objProduct.KitFolder))
+        $boolAdded = Add-KitSourceListEntry -ProductCode ([string]$objProduct.ProductCode) -Folder (Join-Path -Path $strKitRoot -ChildPath ([string]$objProduct.KitFolder)) -PackageName ([string]$objProduct.PackageName)
+        if (-not $boolAdded) {
+            [void]$hashsetSourceFailed.Add([string]$objProduct.ProductCode)
+        }
         foreach ($objPatch in @($objProduct.Patches)) {
-            Add-KitSourceListEntry -ProductCode ([string]$objProduct.ProductCode) -PatchCode ([string]$objPatch.PatchCode) -Folder (Join-Path -Path $strKitRoot -ChildPath ([string]$objPatch.KitFolder))
+            $boolAdded = Add-KitSourceListEntry -ProductCode ([string]$objProduct.ProductCode) -PatchCode ([string]$objPatch.PatchCode) -Folder (Join-Path -Path $strKitRoot -ChildPath ([string]$objPatch.KitFolder)) -PackageName ([string]$objPatch.PackageName)
+            if (-not $boolAdded) {
+                [void]$hashsetSourceFailed.Add([string]$objProduct.ProductCode)
+            }
         }
     }
 
     $strMsiexec = Join-Path -Path $env:SystemRoot -ChildPath 'System32\msiexec.exe'
     $listResult = New-Object -TypeName 'System.Collections.Generic.List[pscustomobject]'
     foreach ($objProduct in $arrProduct) {
+        if ($hashsetSourceFailed.Contains([string]$objProduct.ProductCode)) {
+            Write-KitLog -Message ('{0}: Windows Installer did not accept the kit source. The repair of this product did not run.' -f $objProduct.ProductName) -Level Warning
+            $objResult = [pscustomobject]@{ Step = 'Repair'; Code = [string]$objProduct.ProductCode; Name = [string]$objProduct.ProductName; ExitCode = -1; Result = 'Failed'; LogPath = '' }
+            $listResult.Add($objResult)
+            $objResult
+            continue
+        }
         $strLog = Join-Path -Path $strRunFolder -ChildPath ('{0}-repair.log' -f $objProduct.ProductCode)
         $strArguments = '/fvomus {0} /qn /norestart /l*v "{1}"' -f $objProduct.ProductCode, $strLog
         $objResult = Invoke-ProcessStep -FilePath $strMsiexec -ArgumentText $strArguments -Step 'Repair' -Code ([string]$objProduct.ProductCode) -Name ([string]$objProduct.ProductName) -LogPath $strLog
@@ -3605,7 +3728,7 @@ function Invoke-KitRemoval {
     #
     # .NOTES
     # This function is private to this script; its contract is internal.
-    # Version: 1.0.20261213.0
+    # Version: 1.0.20261214.0
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param (
@@ -3663,8 +3786,13 @@ function Invoke-KitRemoval {
             $strBundle = [string]$objParent.BundleCachePath
             if (-not [string]::IsNullOrEmpty($strBundle)) {
                 $strBundleFolder = Split-Path -Path $strBundle -Parent
-                $strPackageCache = Get-NormalizedFolder -Path (Join-Path -Path $env:ProgramData -ChildPath 'Package Cache')
-                $boolInCache = (Get-NormalizedFolder -Path $strBundleFolder).StartsWith($strPackageCache, [StringComparison]::OrdinalIgnoreCase)
+                $strBundleNormal = Get-NormalizedFolder -Path $strBundleFolder
+                $boolInCache = $false
+                foreach ($strPackageCache in @(Get-PackageCacheRoot)) {
+                    if ($strBundleNormal.StartsWith($strPackageCache, [StringComparison]::OrdinalIgnoreCase)) {
+                        $boolInCache = $true
+                    }
+                }
                 if ($boolInCache -and (Test-Path -LiteralPath $strBundleFolder -PathType Container)) {
                     if ($script:objCmdlet.ShouldProcess($strBundleFolder, 'Remove the package cache folder of the bundle')) {
                         Remove-Item -LiteralPath $strBundleFolder -Recurse -Force
