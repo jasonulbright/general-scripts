@@ -16,7 +16,7 @@
     Settings = @{
         SampleClassCount = 5
     }
-    RepairDescription = 'Repair the Policy Platform product with Windows Installer (cached package, or the copy in the ccmsetup folder), then compile ExtendedStatus.mof when the namespace is still missing.'
+    RepairDescription = 'Repair the Policy Platform product with Windows Installer (cached package, or the copy in the ccmsetup folder), then compile ExtendedStatus.mof when the namespace was missing.'
     ManualAction = 'Repair or reinstall the ConfigMgr client, which installs the Policy Platform again.'
 
     Test = {
@@ -268,10 +268,10 @@
         $strMof = Join-Path -Path $strFolder -ChildPath 'ExtendedStatus.mof'
         $listPlan = New-Object -TypeName 'System.Collections.Generic.List[string]'
         if (-not [string]::IsNullOrEmpty($strSource)) {
-            $listPlan.Add(('repair the product with msiexec /fvomus from {0}' -f $(if ($strSource -eq $strCode) { 'the cached package' } else { $strSource })))
+            $listPlan.Add(('repair the product with Windows Installer from {0}' -f $(if ($strSource -eq $strCode) { 'the cached package' } else { $strSource })))
         }
         if (($null -eq $objNamespace) -or [string]::IsNullOrEmpty($strSource)) {
-            $listPlan.Add(('compile {0} when the namespace is missing after that' -f $strMof))
+            $listPlan.Add(('compile {0}' -f $strMof))
         }
         if ([string]::IsNullOrEmpty($strSource) -and -not (Test-Path -LiteralPath $strMof -PathType Leaf)) {
             return [pscustomobject]@{
@@ -291,17 +291,21 @@
         if (-not [string]::IsNullOrEmpty($strSource)) {
             if (-not (Test-Path -LiteralPath $strLogFolder)) { $null = New-Item -Path $strLogFolder -ItemType Directory -Force }
             $strLog = Join-Path -Path $strLogFolder -ChildPath ('PolicyPlatformRepair_{0}.log' -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
-            $objProcess = Start-Process -FilePath (Join-Path -Path $env:windir -ChildPath 'System32\msiexec.exe') -ArgumentList @('/fvomus', ('"{0}"' -f $strSource), '/qn', '/norestart', '/l*v', ('"{0}"' -f $strLog)) -Wait -PassThru -WindowStyle Hidden
+            # The v option recaches the package from the original source and fails with 1612
+            # when that source is gone, so it is only used with the ccmsetup copy.
+            $strOption = '/fvomus'
+            if ($strSource -eq $strCode) { $strOption = '/fomus' }
+            $objProcess = Start-Process -FilePath (Join-Path -Path $env:windir -ChildPath 'System32\msiexec.exe') -ArgumentList @($strOption, ('"{0}"' -f $strSource), '/qn', '/norestart', '/l*v', ('"{0}"' -f $strLog)) -Wait -PassThru -WindowStyle Hidden
             $intMsiCode = [int]$objProcess.ExitCode
             $listDone.Add(('msiexec repair exit code {0} (log {1})' -f $intMsiCode, $strLog))
-            if (@(0, 1641, 3010) -notcontains $intMsiCode) {
+            if ((@(0, 1641, 3010) -notcontains $intMsiCode) -and ($null -ne $objNamespace)) {
                 return [pscustomobject]@{
                     Status = 'RepairFailed'
                     Message = ('The Windows Installer repair failed: {0}.' -f ($listDone -join '; '))
                 }
             }
         }
-        $objNamespace = Get-CimInstance -Namespace 'root\Microsoft' -ClassName '__NAMESPACE' -Filter "Name='PolicyPlatform'" -ErrorAction SilentlyContinue
+        # $objNamespace is still the state before the repair.
         if (($null -eq $objNamespace) -and (Test-Path -LiteralPath $strMof -PathType Leaf)) {
             $strOutput = & (Join-Path -Path $env:windir -ChildPath 'System32\wbem\mofcomp.exe') $strMof 2>&1 | Out-String
             $listDone.Add(('mofcomp exit code {0}' -f $LASTEXITCODE))
@@ -313,10 +317,11 @@
             }
             $objNamespace = Get-CimInstance -Namespace 'root\Microsoft' -ClassName '__NAMESPACE' -Filter "Name='PolicyPlatform'" -ErrorAction SilentlyContinue
         }
-        if ($null -eq $objNamespace) {
+        $objNamespace = Get-CimInstance -Namespace 'root\Microsoft' -ClassName '__NAMESPACE' -Filter "Name='PolicyPlatform'" -ErrorAction SilentlyContinue
+        if (($null -eq $objNamespace) -or (@(0, 1641, 3010) -notcontains $intMsiCode)) {
             return [pscustomobject]@{
                 Status = 'RepairFailed'
-                Message = ('{0}. The namespace root\Microsoft\PolicyPlatform is still missing.' -f ($listDone -join '; '))
+                Message = ('{0}.' -f ($listDone -join '; '))
             }
         }
         $strStatus = 'Repaired'
