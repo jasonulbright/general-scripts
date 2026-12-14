@@ -18,6 +18,7 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | [Office/](Office/) | Tools for Microsoft Office files. |
 | [Teams/](Teams/) | Tools for Microsoft Teams. |
 | [Registry/](Registry/) | Tools that search, clean or build registry data. |
+| [SSMS/](SSMS/) | Tools that keep SQL Server Management Studio 21 and 22 up to date. |
 | [native-installers/](native-installers/) | Read-only metadata readers for Windows installer formats. |
 | [CHANGELOG.md](CHANGELOG.md) | History of the changes, newest first. |
 | [LICENSE](LICENSE) | MIT license. |
@@ -103,6 +104,12 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | [Remove-AppRegistryEntries.ps1](Registry/Remove-AppRegistryEntries.ps1) | Remove orphaned or corrupt application registry entries from Uninstall and Installer hives when the original MSI source is missing. Supports wildcard matching on DisplayName, DisplayVersion, and Publisher with AND logic. |
 | [Search-ARPEntries.ps1](Registry/Search-ARPEntries.ps1) | Read-only ARP search across HKLM Uninstall (x64 + x86) and HKCR Installer\Products. AND-matched wildcards on DisplayName, DisplayVersion, and Publisher. |
 | [New-SpecExecBitmask.ps1](Registry/New-SpecExecBitmask.ps1) | WPF helper that builds the `FeatureSettingsOverride` / `FeatureSettingsOverrideMask` bitmask from checkbox-selected mitigations (Intel bundle, BHI, AMD BTC, AMD Inception) and HT state, then writes a small remediation `.ps1`. Bit values per KB4072698 / KB4073119. Deploy targets: `MECM/Collections/New-SpecExecTargetCollections.ps1`. |
+
+## SSMS
+
+| Script | Description |
+|---|---|
+| [Update-SSMS.ps1](SSMS/Update-SSMS.ps1) | Silently updates installed SSMS 21 and 22 when the installer on hand is newer. Sets the `RemoveOos` policy value and the per-instance "remove out-of-support" and "add recommended components" update settings first. Does nothing when SSMS is current. |
 
 ## CodeQuality
 

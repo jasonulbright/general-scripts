@@ -2,6 +2,11 @@
 
 All notable changes to General Scripts are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **SSMS/Update-SSMS.ps1** -- silently updates installed SSMS 21 and 22 instances when the installer (offline layout or `vs_SSMS.exe`) is newer. Before the update it makes sure `HKLM\SOFTWARE\Policies\Microsoft\VisualStudio\Setup\RemoveOos` is `1` and sets the per-instance update settings `--removeOos true --includeRecommended true` with `modifySettings`. Runs `vs_SSMS.exe update --quiet --wait --norestart --removeOos true`, checks the version afterward, logs to `%windir%\Logs\Update-SSMS.log` and returns 0, 3010 or the installer exit code.
+
 ## [1.0.22] - 2026-12-08
 
 ### Added
