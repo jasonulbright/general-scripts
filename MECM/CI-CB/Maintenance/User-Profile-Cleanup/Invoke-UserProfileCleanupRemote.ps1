@@ -73,7 +73,7 @@
 .NOTES
     Version: 1.0.20261214.0
 #>
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess = $true)]
 param (
     [Parameter(ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
     [Alias('CN', 'DNSHostName', 'HostName')]
