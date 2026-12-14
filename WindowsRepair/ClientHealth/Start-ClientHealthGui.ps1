@@ -142,7 +142,12 @@ function New-UiStatusColumn {
         '<Setter Property="Foreground" Value="#1B1B1B" /><Setter Property="ToolTip" Value="{{Binding [T{0}]}}" />' +
         '<Style.Triggers>{1}</Style.Triggers></Style>') -f $Index, $strTriggers
     $objColumn = New-Object -TypeName 'System.Windows.Controls.DataGridTextColumn'
-    $objColumn.Header = $Header
+    # A wrapped header keeps the columns narrow, so all checks fit side by side.
+    $objTitle = New-Object -TypeName 'System.Windows.Controls.TextBlock'
+    $objTitle.Text = $Header
+    $objTitle.TextWrapping = 'Wrap'
+    $objColumn.Header = $objTitle
+    $objColumn.Width = 92
     $objColumn.Binding = New-Object -TypeName 'System.Windows.Data.Binding' -ArgumentList @(('[C{0}]' -f $Index))
     $objColumn.CellStyle = [Windows.Markup.XamlReader]::Parse($strStyle)
     $objColumn.SortMemberPath = ('C{0}' -f $Index)
