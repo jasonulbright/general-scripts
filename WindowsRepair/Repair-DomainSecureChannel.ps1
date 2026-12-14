@@ -410,6 +410,15 @@ end {
             Write-RepairLog -Message $objResult.Message
             return $objResult
         }
+        # A domain controller (role 4 or 5) has no secure channel to a controller of its
+        # own domain, and a reset of its machine account password can break replication.
+        if (@(4, 5) -contains [int]$objCs.DomainRole) {
+            $objResult.Status = 'NotRun'
+            $objResult.ExitCode = 3
+            $objResult.Message = ('{0} is a domain controller. It has no secure channel to check.' -f $env:COMPUTERNAME)
+            Write-RepairLog -Message $objResult.Message
+            return $objResult
+        }
         $strDomain = $objCs.Domain
         $objResult.Domain = $strDomain
         Write-RepairLog -Message ('Start: secure channel check on {0}, domain {1}, repair {2}, WhatIf {3}.' -f $env:COMPUTERNAME, $strDomain, $Settings.Repair, $Settings.WhatIf)
