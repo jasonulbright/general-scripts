@@ -13,10 +13,9 @@
     "Adobe Creative Cloud" (64-bit and 32-bit registry views). When no entry has a version,
     the file version of "Creative Cloud.exe" in the ACC folder is used.
 
-    Installer version: -TargetVersion when given. Otherwise the ProductVersion of the
-    installer file (.exe), or the ProductVersion property of the package (.msi). The
-    bootstrapper of an Admin Console package can carry a version that is not the desktop
-    app version. Give -TargetVersion for such a package.
+    Installer version: -TargetVersion when given. Otherwise the ProductVersion property
+    of the package (.msi). An .exe installer needs -TargetVersion: its file version is the
+    version of the installer engine, not of the desktop app.
 
     Prepare steps, in this order:
         1. Wait until no other Adobe or Windows Installer installation runs
@@ -80,9 +79,9 @@
     folder exists, otherwise %windir%\Temp\Update-AdobeCreativeCloud.log.
 
 .EXAMPLE
-    .\Update-AdobeCreativeCloud.ps1 -InstallerPath 'D:\Source\ACC\Set-up.exe'
+    .\Update-AdobeCreativeCloud.ps1 -InstallerPath 'D:\Source\ACC\Set-up.exe' -TargetVersion 6.11.1.1
 
-    Updates the desktop app when Set-up.exe is newer than the installed copy.
+    Updates the desktop app when the installed copy is older than 6.11.1.1.
 
 .EXAMPLE
     .\Update-AdobeCreativeCloud.ps1 -InstallerPath '.\Build\setup.exe' -TargetVersion 6.7.0.278 -InstallLanguage en_US
@@ -91,7 +90,7 @@
     desktop app version, so the target version is given.
 
 .EXAMPLE
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Update-AdobeCreativeCloud.ps1 -InstallerPath "%~dp0Set-up.exe"
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Update-AdobeCreativeCloud.ps1 -InstallerPath "%~dp0Set-up.exe" -TargetVersion 6.11.1.1
 
     The form for a ConfigMgr program or a task sequence Run Command Line step.
 
@@ -587,13 +586,10 @@ if ($null -eq $objTarget) {
         $objTarget = ConvertTo-AccVersion -Text (Get-AccMsiProductVersion -Path $strInstaller)
         $strTargetSource = 'MSI ProductVersion'
     } else {
-        $objInfo = (Get-Item -LiteralPath $strInstaller).VersionInfo
-        $objTarget = ConvertTo-AccVersion -Text $objInfo.ProductVersion
-        $strTargetSource = 'file ProductVersion'
-        if ($null -eq $objTarget) {
-            $objTarget = ConvertTo-AccVersion -Text $objInfo.FileVersion
-            $strTargetSource = 'file FileVersion'
-        }
+        # The version of an Adobe setup .exe is the version of the installer engine
+        # (for example 2.14), not of the desktop app, so it cannot be compared.
+        Write-AccLog -Level ERROR -Message 'An .exe installer does not carry the desktop app version. Give -TargetVersion.'
+        exit 2
     }
 }
 if ($null -eq $objTarget) {

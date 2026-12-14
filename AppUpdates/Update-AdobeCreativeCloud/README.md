@@ -10,19 +10,19 @@ Silently updates the Adobe Creative Cloud desktop app when the installer is newe
 
 ```powershell
 # Standalone installer
-.\Update-AdobeCreativeCloud.ps1 -InstallerPath 'D:\Source\ACC\Set-up.exe'
+.\Update-AdobeCreativeCloud.ps1 -InstallerPath 'D:\Source\ACC\Set-up.exe' -TargetVersion 6.11.1.1
 
-# Admin Console package (Build folder). The bootstrapper version is not the desktop app version.
+# Admin Console package (Build folder)
 .\Update-AdobeCreativeCloud.ps1 -InstallerPath 'D:\Source\ACC\Build\setup.exe' -TargetVersion 6.7.0.278 -InstallLanguage en_US
 
 # Show what would happen
-.\Update-AdobeCreativeCloud.ps1 -InstallerPath 'D:\Source\ACC\Set-up.exe' -WhatIf
+.\Update-AdobeCreativeCloud.ps1 -InstallerPath 'D:\Source\ACC\Set-up.exe' -TargetVersion 6.11.1.1 -WhatIf
 ```
 
 ConfigMgr program or task sequence step:
 
 ```
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Update-AdobeCreativeCloud.ps1 -InstallerPath "%~dp0Set-up.exe"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Update-AdobeCreativeCloud.ps1 -InstallerPath "%~dp0Set-up.exe" -TargetVersion 6.11.1.1
 ```
 
 Run it with administrative rights (SYSTEM in ConfigMgr).
@@ -30,7 +30,7 @@ Run it with administrative rights (SYSTEM in ConfigMgr).
 ## What it does
 
 1. Reads the installed version: `DisplayVersion` of the Add or Remove Programs entry named `Adobe Creative Cloud` (64-bit and 32-bit views). When no entry has a version, it reads the file version of `Adobe\Adobe Creative Cloud\ACC\Creative Cloud.exe` under Program Files or Program Files (x86).
-2. Reads the installer version: `-TargetVersion`, else the `ProductVersion` of the `.exe` file, else the `ProductVersion` property of the `.msi`.
+2. Reads the installer version: `-TargetVersion`, else the `ProductVersion` property of the `.msi`. An `.exe` installer needs `-TargetVersion`: its file version is the version of the installer engine (for example 2.14), not of the desktop app.
 3. Stops when the installed copy is the same version or newer (exit 0), or when the app is not installed and `-InstallIfMissing` is not set (exit 3).
 4. Prepares the computer:
    - Waits until no other installation runs: the Adobe processes `Set-up` and `PDApp`, and the Windows Installer execution mutex.
