@@ -545,7 +545,7 @@ end {
                     return @()
                 }
                 try {
-                    return , $objKey.GetSubKeyNames()
+                    return $objKey.GetSubKeyNames()
                 } finally {
                     $objKey.Dispose()
                 }
@@ -566,7 +566,7 @@ end {
                     return @()
                 }
                 try {
-                    return , $objKey.GetValueNames()
+                    return $objKey.GetValueNames()
                 } finally {
                     $objKey.Dispose()
                 }

@@ -1070,7 +1070,8 @@ function Invoke-ClientHealthCheckRun {
         $arrOutput = @()
         $strFailure = ''
         try {
-            $arrOutput = @(& $Check.Script @hashParam 2>$null | Where-Object -FilterScript {
+            # The check script is not written for the strict mode of this module.
+            $arrOutput = @(& { Set-StrictMode -Off; & $Check.Script @hashParam } 2>$null | Where-Object -FilterScript {
                     ($null -ne $_) -and ($null -ne $_.PSObject.Properties['ComputerName']) -and ($null -ne $_.PSObject.Properties['ExitCode'])
                 })
         } catch {

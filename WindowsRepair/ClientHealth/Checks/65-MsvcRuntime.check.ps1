@@ -202,7 +202,7 @@
                     Entries = @($objGroup.Group | ForEach-Object -Process {
                             ('{0} | {1} | {2} | MSI state {3} {4} | cache {5}' -f $_.Name, (& $sbText $_.Version), $_.Kind, $_.MsiState, $_.MsiVersion, $_.Cached).Trim()
                         })
-                    Files = @($listFile)
+                    Files = $listFile.ToArray()
                 })
         }
 
@@ -225,8 +225,8 @@
             Message = $strMessage
             CanRepair = $false
             EntryCount = $listEntry.Count
-            Groups = @($listGroup)
-            Findings = @($listFinding)
+            Groups = $listGroup.ToArray()
+            Findings = $listFinding.ToArray()
         }
     }
 }

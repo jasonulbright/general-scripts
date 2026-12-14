@@ -388,7 +388,7 @@ end {
                     $listFail.Add('root\ccm SMS_Client: ' + $_.Exception.Message)
                 }
             }
-            return , $listFail.ToArray()
+            return $listFail.ToArray()
         }
 
         Write-RepairLog -Message ('Start: WMI check on {0}, report only {1}, recompile {2}, allow reset {3}, WhatIf {4}.' -f $env:COMPUTERNAME, $Settings.ReportOnly, $Settings.RecompileMofs, $Settings.AllowReset, $Settings.WhatIf)

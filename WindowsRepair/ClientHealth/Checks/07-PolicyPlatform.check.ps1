@@ -213,9 +213,9 @@
             ClassCount = $intClass
             ClassNames = $strClassNames
             SubNamespaces = ($listSubNamespace -join ', ')
-            ClassErrors = @($listClassError)
-            Services = @($listService)
-            Findings = @($listFinding)
+            ClassErrors = $listClassError.ToArray()
+            Services = $listService.ToArray()
+            Findings = $listFinding.ToArray()
         }
     }
 

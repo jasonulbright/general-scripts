@@ -264,7 +264,7 @@ Describe 'Reports and exit codes' {
     It 'Writes CSV, HTML and JSON files and encodes HTML' {
         $objRow = New-ClientHealthResult -ComputerName 'PC<1>' -CheckId 'X' -CheckName 'X & Y' -Status 'Issue' -ExitCode 1 -Finding '<script>'
         $arrFile = @(Export-ClientHealthReport -Result $objRow -Path (Join-Path -Path $TestDrive -ChildPath 'out') -Format 'Csv', 'Html', 'Json')
-        $arrFile.Count | Should -Be 3
+        $arrFile.Count | Should -Be 4
         foreach ($strFile in $arrFile) { Test-Path -LiteralPath $strFile | Should -BeTrue }
         $strHtml = Get-Content -LiteralPath ($arrFile | Where-Object { $_ -like '*.html' }) -Raw
         $strHtml | Should -Not -Match '<script>'
