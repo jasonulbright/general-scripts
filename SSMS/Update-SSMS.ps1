@@ -59,8 +59,8 @@
 # true update parameter still apply.
 #
 # .PARAMETER Force
-# Passes --force to the installer. The installer then closes running SSMS
-# processes. Unsaved work in SSMS is lost.
+# Stops the processes that run from the instance folder, then passes --force to
+# the installer. Unsaved work in SSMS is lost.
 #
 # .EXAMPLE
 # .\Update-SSMS.ps1

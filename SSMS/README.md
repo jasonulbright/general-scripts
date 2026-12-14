@@ -18,7 +18,7 @@ Put the SSMS 21 and SSMS 22 offline layouts in the folder of the script, one lay
 .\Update-SSMS.ps1 -WhatIf
 ```
 
-`-Force` closes running SSMS processes. Without it, the installer returns 1003 or 8006 when SSMS is in use. `-IncludePreview` also updates Preview channel instances. `-SkipUpdateSettings` skips `modifySettings`.
+`-Force` stops the processes that run from the instance folder, then passes `--force` to the installer. Unsaved work in SSMS is lost. (`--force` alone leaves an SSMS of another session open and returns 3010 with the old files in place.) Without it, the installer returns 1003 or 8006 when SSMS is in use. `-IncludePreview` also updates Preview channel instances. `-SkipUpdateSettings` skips `modifySettings`.
 
 The per-instance settings are stored in `%ProgramData%\Microsoft\VisualStudio\Packages\_Instances\<id>\state.json`, under `properties` (`removeOos`, `includeRecommended`).
 
