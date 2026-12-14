@@ -19,6 +19,7 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | [Office/](Office/) | Tools for Microsoft Office files. |
 | [Teams/](Teams/) | Tools for Microsoft Teams. |
 | [Registry/](Registry/) | Tools that search, clean or build registry data. |
+| [SSMS/](SSMS/) | Tools that keep SQL Server Management Studio 21 and 22 up to date. |
 | [native-installers/](native-installers/) | Read-only metadata readers for Windows installer formats. |
 | [WindowsRepair/](WindowsRepair/) | Small check and repair scripts for Windows clients and servers. Each runs on this computer (ConfigMgr script, package, task sequence) or on remote computers with `-ComputerName`. [ClientHealth/](WindowsRepair/ClientHealth/) runs them on many computers with a grid and a repair step (proof of concept). |
 | [WindowsInstaller/](WindowsInstaller/) | Tools that repair Windows Installer (MSI) applications. |
@@ -118,6 +119,11 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | Script | Description |
 |---|---|
 | [MsiRepairKit/](WindowsInstaller/MsiRepairKit/) | Captures a known-good MSI application (all Windows Installer registry data and the full source packages, including Burn bundles and multi-MSI suites) into a `<Name>_<Version>_repair` folder with `Repair-Install.ps1` and `Repair-Remove.ps1`. The repair scripts check the version and patch level, back up and restore the registry data, set the kit as the source, and run `msiexec /fvomus` (then `/x` for remove). |
+## SSMS
+
+| Script | Description |
+|---|---|
+| [Update-SSMS.ps1](SSMS/Update-SSMS.ps1) | Silently updates installed SSMS 21 and 22 when the installer on hand is newer. Sets the `RemoveOos` policy value and the per-instance "remove out-of-support" and "add recommended components" update settings first. Does nothing when SSMS is current. |
 
 ## CodeQuality
 
