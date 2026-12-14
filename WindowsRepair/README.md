@@ -17,6 +17,8 @@ Small scripts that each repair or check one part of Windows on clients and serve
 | [Find-UnquotedExecutablePath.ps1](Find-UnquotedExecutablePath.ps1) | Finds unquoted program paths with spaces (CWE-428) and missing program files in services, scheduled tasks, Uninstall strings (HKLM and each user), `shell\*\command` values (HKLM classes and each user's classes), Run and RunOnce keys, and Active Setup. Marks a finding Critical when a file that Windows would run in place of the intended one already exists. | No. `-Fix` adds quotes (with a JSON backup); `-RestoreFrom` undoes it. |
 | [Repair-TimeSync.ps1](Repair-TimeSync.ps1) | Measures the time difference with `w32tm /stripchart`, then sets the source for the role: the domain hierarchy on members, a manual peer list on the PDC emulator (only with `-NtpServer`) and on workgroup computers. Restarts W32Time and resyncs. | Yes, when the time or the source is wrong. `-ReportOnly` to check only. |
 
+**[ClientHealth/](ClientHealth/)** runs these checks on many computers at once (names, a list file, an AD group or an OU), shows the result as a grid, and repairs the rows that you select. Command line and window. Add a script to `ClientHealth/Checks` to add a check.
+
 The user profile cleanup is in [MECM/CI-CB/Maintenance/User-Profile-Cleanup/](../MECM/CI-CB/Maintenance/User-Profile-Cleanup/). Its `Invoke-UserProfileCleanupRemote.ps1` runs it on remote computers in the same way.
 
 ## Common behavior

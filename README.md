@@ -19,7 +19,7 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | [Teams/](Teams/) | Tools for Microsoft Teams. |
 | [Registry/](Registry/) | Tools that search, clean or build registry data. |
 | [native-installers/](native-installers/) | Read-only metadata readers for Windows installer formats. |
-| [WindowsRepair/](WindowsRepair/) | Small check and repair scripts for Windows clients and servers. Each runs on this computer (ConfigMgr script, package, task sequence) or on remote computers with `-ComputerName`. |
+| [WindowsRepair/](WindowsRepair/) | Small check and repair scripts for Windows clients and servers. Each runs on this computer (ConfigMgr script, package, task sequence) or on remote computers with `-ComputerName`. [ClientHealth/](WindowsRepair/ClientHealth/) runs them on many computers with a grid and a repair step (proof of concept). |
 | [CHANGELOG.md](CHANGELOG.md) | History of the changes, newest first. |
 | [LICENSE](LICENSE) | MIT license. |
 | [.coderabbit.yaml](.coderabbit.yaml) | Settings for the CodeRabbit pull request review. |
