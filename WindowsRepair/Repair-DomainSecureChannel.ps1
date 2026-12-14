@@ -403,7 +403,7 @@ end {
         $boolHealthy = $objQuery.Healthy
         if ($boolHealthy -and (Get-Command -Name 'Test-ComputerSecureChannel' -ErrorAction SilentlyContinue)) {
             try {
-                $boolHealthy = [bool](Test-ComputerSecureChannel -ErrorAction Stop)
+                $boolHealthy = [bool](Test-ComputerSecureChannel -ErrorAction Stop -WhatIf:$false -Confirm:$false)
                 Write-RepairLog -Message ('Test-ComputerSecureChannel: {0}' -f $boolHealthy)
             } catch {
                 Write-RepairLog -Level 'Warning' -Message ('Test-ComputerSecureChannel failed: {0}' -f $_.Exception.Message)
