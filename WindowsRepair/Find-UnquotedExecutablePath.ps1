@@ -910,6 +910,9 @@ end {
         $objResult.Findings = @($listFinding | Select-Object -Property * -ExcludeProperty 'Hive', 'KeyPath', 'Kind')
         $objResult.FindingCount = $listFinding.Count
         $objResult.FixedCount = $intFixed
+        # Scheduled tasks and missing programs are report only. A caller reads this to know
+        # if a repair can change anything.
+        Add-Member -InputObject $objResult -MemberType NoteProperty -Name 'CanRepair' -Value (@($listFinding | Where-Object -FilterScript { $_.Fixable -and -not $_.Fixed }).Count -gt 0)
         $hashCount = @{}
         foreach ($objFinding in $listFinding) {
             $hashCount[$objFinding.Severity] = 1 + [int]$hashCount[$objFinding.Severity]
