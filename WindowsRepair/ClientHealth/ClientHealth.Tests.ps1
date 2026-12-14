@@ -131,9 +131,15 @@ Describe 'Get-ClientHealthCheck' {
     }
     It 'Loads every definition in the real Checks folder' {
         $arrReal = @(Get-ClientHealthCheck -Id 'All' -WarningVariable arrWarn -WarningAction SilentlyContinue)
-        $arrReal.Count | Should -BeGreaterOrEqual 11
+        $arrReal.Count | Should -BeGreaterOrEqual 14
         @($arrWarn).Count | Should -Be 0
         @($arrReal | Where-Object { -not $_.Available }).Count | Should -Be 0
+        foreach ($strId in @('CcmCache', 'PolicyPlatform', 'MsvcRuntime')) {
+            $arrReal.Id | Should -Contain $strId
+        }
+        (Get-ClientHealthCheck -Id 'CcmCache').CanRepair | Should -BeTrue
+        (Get-ClientHealthCheck -Id 'PolicyPlatform').CanRepair | Should -BeTrue
+        (Get-ClientHealthCheck -Id 'MsvcRuntime').CanRepair | Should -BeFalse
     }
 }
 

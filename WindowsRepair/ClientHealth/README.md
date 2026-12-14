@@ -79,6 +79,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Invoke-ClientHealth.ps
 | Id | File | Check run | Repair |
 |---|---|---|---|
 | ConfigMgrClient | `05-ConfigMgrClient.check.ps1` | CcmExec installed, automatic, running | Set automatic and start |
+| CcmCache | `06-CcmCache.check.ps1` | Items, size and free space of ccmcache (client COM API, the cache WMI classes when COM fails). Issue when removable content is over 20 GB, free space under 10%, or (when set) removable items over a count | Delete the items not marked "Persist in client cache" through the client API (items in use stay). Same calls as [MECM/cachebaseline](../../MECM/cachebaseline/) |
+| PolicyPlatform | `07-PolicyPlatform.check.ps1` | Policy Platform registration, Windows Installer state and version, cached package, install folder, services and their programs, the `root\Microsoft\PolicyPlatform` namespace, its classes and a read of up to 5 of them | `msiexec /fvomus` from the cached package (or `ccmsetup\MicrosoftPolicyPlatformSetup.msi` when its ProductCode matches), then `mofcomp ExtendedStatus.mof` when the namespace is still missing |
 | PendingReboot | `10-PendingReboot.psd1` | [Get-PendingRebootStatus.ps1](../Get-PendingRebootStatus.ps1) | None (manual: restart in a maintenance window) |
 | TimeSync | `20-TimeSync.psd1` | [Repair-TimeSync.ps1](../Repair-TimeSync.ps1) `-ReportOnly` | Run without `-ReportOnly` |
 | SecureChannel | `30-SecureChannel.psd1` | [Repair-DomainSecureChannel.ps1](../Repair-DomainSecureChannel.ps1) | `-Repair` |
@@ -86,6 +88,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Invoke-ClientHealth.ps
 | RegistryPol | `50-RegistryPol.psd1` | [Repair-RegistryPol.ps1](../Repair-RegistryPol.ps1) `-ReportOnly` | Rebuild |
 | ComponentStore | `60-ComponentStore.psd1` | [Repair-ComponentStore.ps1](../Repair-ComponentStore.ps1) `-WhatIf` (`/CheckHealth`) | `/RestoreHealth` and SFC |
 | UnquotedPath | `70-UnquotedPath.psd1` | [Find-UnquotedExecutablePath.ps1](../Find-UnquotedExecutablePath.ps1) | `-Fix` |
+| MsvcRuntime | `65-MsvcRuntime.check.ps1` | Visual C++ runtimes per major version and architecture: several versions inside one major version (2010, 2012, 2013, 2015-2022), Add or Remove Programs against Windows Installer versions and state, missing cached packages, runtime DLLs in System32 and SysWOW64 missing or with another version than the newest registered runtime | None (report only; manual: remove stale registrations, repair with the MSI repair kit, install the current redistributable) |
 | OrphanedInstaller | `80-OrphanedInstaller.psd1` | [Find-OrphanedInstallerFiles.ps1](../Find-OrphanedInstallerFiles.ps1) | `-MoveTo C:\WindowsRepair\InstallerOrphans` |
 | UserProfile | `90-UserProfile.psd1` | [Invoke-UserProfileCleanupRemote.ps1](../../MECM/CI-CB/Maintenance/User-Profile-Cleanup/Invoke-UserProfileCleanupRemote.ps1) `-Days 90` | `-Remove` |
 | WindowsUpdateReset | `95-WindowsUpdateReset.psd1` | [Reset-WindowsUpdateComponents.ps1](../Reset-WindowsUpdateComponents.ps1) `-WhatIf` (on demand, not selected by default) | Reset |
