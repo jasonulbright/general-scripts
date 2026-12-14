@@ -784,7 +784,8 @@ function New-ClientHealthResult {
         $boolCanRepair = $false
         $strProposed = ''
     }
-    if ($Mode -ne 'Check') {
+    # A dry run changes nothing, so its rows can still be repaired.
+    if ($Mode -eq 'Repair') {
         $boolCanRepair = $false
         $strProposed = ''
     }
