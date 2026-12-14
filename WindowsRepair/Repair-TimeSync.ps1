@@ -52,7 +52,8 @@
 
 .PARAMETER NtpServer
     NTP peers for a workgroup computer or the PDC emulator, for example
-    'time.windows.com,0x9' or 'pool.ntp.org,0x8'.
+    'time.windows.com,0x9' or 'pool.ntp.org,0x8'. A domain member or another domain
+    controller does not use it.
 
 .PARAMETER MaxOffsetSeconds
     Largest permitted time difference in seconds. Default: 2.
@@ -172,6 +173,11 @@ begin {
             [System.Management.Automation.PSCredential]$Credential,
             [int]$ThrottleLimit
         )
+        $objIp = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        $listOwn = @('localhost', $env:COMPUTERNAME, $objIp.HostName)
+        if (-not [string]::IsNullOrEmpty($objIp.DomainName)) {
+            $listOwn += ('{0}.{1}' -f $objIp.HostName, $objIp.DomainName)
+        }
         $hashSeen = @{}
         $listLocal = New-Object -TypeName 'System.Collections.Generic.List[string]'
         $listRemote = New-Object -TypeName 'System.Collections.Generic.List[string]'
@@ -181,9 +187,8 @@ begin {
                 continue
             }
             $hashSeen[$strKey] = $true
-            $strShort = $strName.Split('.')[0]
-            $boolAddress = $strName -match '^\d{1,3}(\.\d{1,3}){3}$'
-            if (($strName -eq '.') -or ($strName -eq 'localhost') -or ((-not $boolAddress) -and ($strShort -eq $env:COMPUTERNAME))) {
+            # An FQDN of another domain with the same short name is another computer.
+            if (($strName -eq '.') -or ($listOwn -contains $strName.TrimEnd('.'))) {
                 $listLocal.Add($strName)
             } else {
                 $listRemote.Add($strName)
@@ -347,7 +352,7 @@ end {
             $strPrevious = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {
-                $LASTEXITCODE = 0
+                $global:LASTEXITCODE = 0
                 $arrOutput = @(& $FilePath @ArgumentList 2>&1 | ForEach-Object -Process { ([string]$_).Replace([string][char]0, '') })
                 $intCode = $LASTEXITCODE
             } finally {
@@ -401,6 +406,12 @@ end {
         $strRole = $arrRoleName[$intRole]
         $arrPeer = @($Settings.NtpServer | Where-Object -FilterScript { -not [string]::IsNullOrWhiteSpace($_) })
         $boolPeerGiven = $arrPeer.Count -gt 0
+        $boolDomainHierarchy = @(1, 3, 4) -contains $intRole
+        $boolPeerIgnored = $boolDomainHierarchy -and $boolPeerGiven
+        if ($boolDomainHierarchy) {
+            $arrPeer = @()
+            $boolPeerGiven = $false
+        }
         if ((-not $boolPeerGiven) -and ($intRole -le 2) -and ($intRole -ne 1)) {
             $arrPeer = @('time.windows.com,0x9')
         }
@@ -411,6 +422,9 @@ end {
         Write-RepairLog -Message ('Start: time check on {0}, role {1}, source "{2}", type {3}, NtpServer "{4}", WhatIf {5}.' -f $env:COMPUTERNAME, $strRole, $strSource, $strType, $objParam.NtpServer, $Settings.WhatIf)
 
         $listWarning = New-Object -TypeName 'System.Collections.Generic.List[string]'
+        if ($boolPeerIgnored) {
+            $listWarning.Add('-NtpServer is not used: this computer takes its time from the domain hierarchy.')
+        }
         if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Policies\Microsoft\W32Time') {
             $listWarning.Add('Group Policy sets W32Time settings. They override the settings that this script writes.')
         }
@@ -520,7 +534,7 @@ end {
             Start-Service -Name 'w32time' -ErrorAction SilentlyContinue
         }
 
-        if ((($intRole -eq 1) -or ($intRole -eq 3) -or ($intRole -eq 4)) -and (-not $boolPeerGiven)) {
+        if ($boolDomainHierarchy) {
             $arrConfig = @('/config', '/syncfromflags:domhier', '/update')
         } elseif ($intRole -eq 5) {
             $arrConfig = @('/config', ('/manualpeerlist:' + ($arrPeer -join ' ')), '/syncfromflags:manual', '/reliable:yes', '/update')
@@ -571,6 +585,12 @@ end {
     }
 
     if ($listComputer.Count -eq 0) {
+        # A computer list that is empty must not run the script here. powershell.exe -File sets
+        # ExpectingInput with no pipeline; the script is then the only frame of the call stack.
+        if ($PSBoundParameters.ContainsKey('ComputerName') -or ($MyInvocation.ExpectingInput -and (@(Get-PSCallStack).Count -gt 1))) {
+            [Console]::Error.WriteLine('The computer list is empty. Nothing ran.')
+            exit 3
+        }
         Invoke-Repair64BitRelaunch -BoundParameter $PSBoundParameters
         try {
             $arrResult = @(& $sbWork $hashSettings)

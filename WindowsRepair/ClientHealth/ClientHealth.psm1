@@ -132,7 +132,7 @@ function Get-ClientHealthValue {
 }
 
 function Test-ClientHealthLocalName {
-    # True when the name is this computer (short name, FQDN, localhost or a dot).
+    # True when the name is this computer (short name, own FQDN, localhost or a dot).
     param([string]$Name)
     if ([string]::IsNullOrWhiteSpace($Name)) {
         return $true
@@ -141,8 +141,12 @@ function Test-ClientHealthLocalName {
     if (@('.', 'localhost', '127.0.0.1', '::1') -contains $strName) {
         return $true
     }
-    $strShort = $strName.Split('.')[0]
-    return ($strShort -eq $env:COMPUTERNAME.ToLowerInvariant())
+    $objIp = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+    $listOwn = @($env:COMPUTERNAME, $objIp.HostName)
+    if (-not [string]::IsNullOrEmpty($objIp.DomainName)) {
+        $listOwn += ('{0}.{1}' -f $objIp.HostName, $objIp.DomainName)
+    }
+    return ($listOwn -contains $strName.TrimEnd('.'))
 }
 
 #endregion
@@ -654,7 +658,8 @@ function Resolve-ClientHealthTarget {
     .SYNOPSIS
         Builds the list of target computers from names, a list file, an AD group and an
         OU. All sources that are given are added together. Duplicate names are removed
-        (a short name and its FQDN count as one computer; the FQDN is kept).
+        (a short name counts as one computer with its FQDN when exactly one FQDN in the
+        list has that short name; the FQDN is kept).
 
     .OUTPUTS
         String names. An empty result means "this computer".
@@ -707,24 +712,30 @@ function Resolve-ClientHealthTarget {
         }
     }
 
-    # One entry for each short name. An FQDN wins over a short name.
-    $hashByShort = [ordered]@{}
+    # One entry for each name. A short name joins an FQDN only when one FQDN matches it.
+    $listName = New-Object -TypeName 'System.Collections.Generic.List[string]'
+    $hashFqdn = @{}
     foreach ($strRaw in $listRaw) {
         $strName = $strRaw.Trim().TrimStart('\').TrimEnd('.')
-        if ($strName.Length -eq 0) {
+        if (($strName.Length -eq 0) -or ($listName -contains $strName)) {
             continue
         }
-        $strKey = $strName.Split('.')[0].ToLowerInvariant()
-        if ($strName -match '^\d{1,3}(\.\d{1,3}){3}$') {
-            $strKey = $strName
-        }
-        if (-not $hashByShort.Contains($strKey)) {
-            $hashByShort[$strKey] = $strName
-        } elseif (($strName.Contains('.')) -and -not ([string]$hashByShort[$strKey]).Contains('.')) {
-            $hashByShort[$strKey] = $strName
+        $listName.Add($strName)
+        if ($strName.Contains('.') -and ($strName -notmatch '^\d{1,3}(\.\d{1,3}){3}$')) {
+            $strShort = $strName.Split('.')[0]
+            $hashFqdn[$strShort] = @($hashFqdn[$strShort] | Where-Object -FilterScript { $_ }) + $strName
         }
     }
-    return @($hashByShort.Values)
+    $listTarget = New-Object -TypeName 'System.Collections.Generic.List[string]'
+    foreach ($strName in $listName) {
+        if ($hashFqdn.ContainsKey($strName) -and ($hashFqdn[$strName].Count -eq 1)) {
+            $strName = $hashFqdn[$strName][0]
+        }
+        if ($listTarget -notcontains $strName) {
+            $listTarget.Add($strName)
+        }
+    }
+    return @($listTarget)
 }
 
 #endregion

@@ -15,17 +15,17 @@ Windows PowerShell 5.1 or PowerShell 7 on Windows. No module or DLL outside Wind
 
 ## How it works
 
-1. **Targets.** The names are added together from all sources that you give, and duplicates are removed (a short name and its FQDN count as one; the FQDN is kept).
+1. **Targets.** The names are added together from all sources that you give, and duplicates are removed (a short name and its FQDN count as one when exactly one FQDN has that short name; the FQDN is kept).
    - Names: short name, FQDN or IP address.
    - List file: a text file (one or more names in each line, `#` starts a comment) or a CSV file with a `DNSHostName`, `FQDN`, `ComputerName`, `Name`, `Computer` or `HostName` column.
    - AD group: name, sAMAccountName or distinguished name. Nested groups are included (`LDAP_MATCHING_RULE_IN_CHAIN`), and so are the computers whose primary group it is, so `Domain Computers` works.
    - OU: distinguished name. The OU and its child OUs (`-SearchScope OneLevel` for the OU only).
    - Disabled computer accounts are left out unless you include them.
-   - No target: the checks run on this computer. This is the form for ConfigMgr under SYSTEM.
+   - No target: the checks run on this computer. This is the form for ConfigMgr under SYSTEM. A target parameter or pipeline that is given but yields no computer stops the run with exit code 3.
 2. **Connection test.** One WinRM call goes to all targets at the same time. A computer that does not answer gets one `Unreachable` row and nothing else runs on it. A computer where the account is not an administrator gets an `Issue` row in the `Connection` column.
 3. **Scan.** Each check runs in check mode on the computers that answered. No check changes a computer in this mode. A script check fans out by itself (`-ComputerName`, `-Credential`, `-ThrottleLimit`); a script-block check runs through `Invoke-Command`.
 4. **Grid.** One row for each computer and check: status, finding, proposed fix, exit code. The window and the HTML report also show one row for each computer with one column for each check.
-5. **Repair.** Select rows. Each check's repair runs once for all its selected computers. `-WhatIf` (or **Dry run** in the window) reports what would change. After a real repair, the repaired checks run again in check mode, and their rows replace the scan rows.
+5. **Repair.** Select rows. Each check's repair runs once for all its selected computers. `-WhatIf` (or **Dry run** in the window) reports what would change. `-Repair` and **Select repairable** skip `Available` rows (on-demand actions, for example the Windows Update reset). To run one, name its Id in `-RepairCheck` or tick the row. After a real repair, the repaired checks run again in check mode, and their rows replace the scan rows.
 6. **Report.** CSV (all rows), CSV matrix (`-matrix.csv`), HTML (matrix, summaries, all rows) and JSON. Default folder: `%windir%\Logs\WindowsRepair\ClientHealth` under SYSTEM, else `Documents\ClientHealth`.
 
 A run with no console (SYSTEM, a ConfigMgr script or package) checks and reports. It repairs only when you give `-Repair`, and then it does not ask.

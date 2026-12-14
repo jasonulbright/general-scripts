@@ -24,6 +24,9 @@
     Safety rules:
         - Report-only by default. -MoveTo moves the orphans to a folder that you give and
           writes a manifest (CSV) there. -RestoreFrom moves them back.
+        - A move folder that the script creates is open only to Administrators and SYSTEM.
+        - A restore moves only files from the folder of the manifest to .msi and .msp files
+          directly in %windir%\Installer.
         - No move while an installation runs (the Global\_MSIExecute mutex, or the
           Installer\InProgress key).
         - No move when the API returns no products but the registry has some, or the API
@@ -170,6 +173,11 @@ begin {
             [System.Management.Automation.PSCredential]$Credential,
             [int]$ThrottleLimit
         )
+        $objIp = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        $listOwn = @('localhost', $env:COMPUTERNAME, $objIp.HostName)
+        if (-not [string]::IsNullOrEmpty($objIp.DomainName)) {
+            $listOwn += ('{0}.{1}' -f $objIp.HostName, $objIp.DomainName)
+        }
         $hashSeen = @{}
         $listLocal = New-Object -TypeName 'System.Collections.Generic.List[string]'
         $listRemote = New-Object -TypeName 'System.Collections.Generic.List[string]'
@@ -179,9 +187,8 @@ begin {
                 continue
             }
             $hashSeen[$strKey] = $true
-            $strShort = $strName.Split('.')[0]
-            $boolAddress = $strName -match '^\d{1,3}(\.\d{1,3}){3}$'
-            if (($strName -eq '.') -or ($strName -eq 'localhost') -or ((-not $boolAddress) -and ($strShort -eq $env:COMPUTERNAME))) {
+            # An FQDN of another domain with the same short name is another computer.
+            if (($strName -eq '.') -or ($listOwn -contains $strName.TrimEnd('.'))) {
                 $listLocal.Add($strName)
             } else {
                 $listRemote.Add($strName)
@@ -345,7 +352,7 @@ end {
             $strPrevious = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {
-                $LASTEXITCODE = 0
+                $global:LASTEXITCODE = 0
                 $arrOutput = @(& $FilePath @ArgumentList 2>&1 | ForEach-Object -Process { ([string]$_).Replace([string][char]0, '') })
                 $intCode = $LASTEXITCODE
             } finally {
@@ -410,26 +417,46 @@ end {
             }
             $intBack = 0
             $intFail = 0
+            # The manifest is input: a row can only move a file from the manifest folder to
+            # an .msi or .msp file directly in %windir%\Installer.
+            $strFrom = (Get-Item -LiteralPath $strManifest -Force).DirectoryName.TrimEnd('\') + '\'
             foreach ($objRow in @(Import-Csv -LiteralPath $strManifest)) {
-                if (-not (Test-Path -LiteralPath $objRow.MovedPath -PathType Leaf)) {
+                $strOriginal = ''
+                $strMoved = ''
+                try {
+                    $strOriginal = [System.IO.Path]::GetFullPath([string]$objRow.OriginalPath)
+                    $strMoved = [System.IO.Path]::GetFullPath([string]$objRow.MovedPath)
+                    $boolAllowed = ([System.IO.Path]::GetDirectoryName($strOriginal) -eq $strInstaller) -and
+                        (@('.msi', '.msp') -contains [System.IO.Path]::GetExtension($strOriginal)) -and
+                        (-not [System.IO.Path]::GetFileName($strOriginal).Contains(':')) -and
+                        $strMoved.StartsWith($strFrom, [System.StringComparison]::OrdinalIgnoreCase)
+                } catch {
+                    $boolAllowed = $false
+                }
+                if (-not $boolAllowed) {
+                    $intFail++
+                    Write-RepairLog -Level 'Error' -Message ('Not restored, the manifest row is not permitted: "{0}" to "{1}".' -f $objRow.MovedPath, $objRow.OriginalPath)
                     continue
                 }
-                if (Test-Path -LiteralPath $objRow.OriginalPath) {
-                    Write-RepairLog -Level 'Warning' -Message ('Not restored, a file is already at {0}.' -f $objRow.OriginalPath)
+                if (-not (Test-Path -LiteralPath $strMoved -PathType Leaf)) {
+                    continue
+                }
+                if (Test-Path -LiteralPath $strOriginal) {
+                    Write-RepairLog -Level 'Warning' -Message ('Not restored, a file is already at {0}.' -f $strOriginal)
                     continue
                 }
                 if ($Settings.WhatIf) {
-                    Write-RepairLog -Message ('What if: move {0} to {1}' -f $objRow.MovedPath, $objRow.OriginalPath)
+                    Write-RepairLog -Message ('What if: move {0} to {1}' -f $strMoved, $strOriginal)
                     $intBack++
                     continue
                 }
                 try {
-                    Move-Item -LiteralPath $objRow.MovedPath -Destination $objRow.OriginalPath -ErrorAction Stop
+                    Move-Item -LiteralPath $strMoved -Destination $strOriginal -ErrorAction Stop
                     $intBack++
-                    Write-RepairLog -Message ('Restored {0}' -f $objRow.OriginalPath)
+                    Write-RepairLog -Message ('Restored {0}' -f $strOriginal)
                 } catch {
                     $intFail++
-                    Write-RepairLog -Level 'Error' -Message ('Restore failed for {0}: {1}' -f $objRow.OriginalPath, $_.Exception.Message)
+                    Write-RepairLog -Level 'Error' -Message ('Restore failed for {0}: {1}' -f $strOriginal, $_.Exception.Message)
                 }
             }
             $objResult.Status = 'Restored'
@@ -621,6 +648,25 @@ end {
 
         if (-not (Test-Path -LiteralPath $strMoveTo)) {
             [void](New-Item -Path $strMoveTo -ItemType Directory -Force)
+            # A restore puts these files into %windir%\Installer: only Administrators and SYSTEM
+            # can write here.
+            try {
+                $objAcl = New-Object -TypeName 'System.Security.AccessControl.DirectorySecurity'
+                $objAcl.SetAccessRuleProtection($true, $false)
+                foreach ($strSid in @('S-1-5-32-544', 'S-1-5-18')) {
+                    $objSid = New-Object -TypeName 'System.Security.Principal.SecurityIdentifier' -ArgumentList $strSid
+                    $objRule = New-Object -TypeName 'System.Security.AccessControl.FileSystemAccessRule' -ArgumentList $objSid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'
+                    $objAcl.AddAccessRule($objRule)
+                }
+                Set-Acl -LiteralPath $strMoveTo -AclObject $objAcl -ErrorAction Stop
+            } catch {
+                Remove-Item -LiteralPath $strMoveTo -Force -ErrorAction SilentlyContinue
+                $objResult.Status = 'NotRun'
+                $objResult.ExitCode = 3
+                $objResult.Message = ('No move: the permissions of {0} could not be set: {1} {2}' -f $strMoveTo, $_.Exception.Message, $strSummary)
+                Write-RepairLog -Level 'Error' -Message $objResult.Message
+                return $objResult
+            }
         }
         $strManifest = Join-Path -Path $strMoveTo -ChildPath 'InstallerOrphans.csv'
         $intMoved = 0
@@ -672,6 +718,12 @@ end {
     }
 
     if ($listComputer.Count -eq 0) {
+        # A computer list that is empty must not run the script here. powershell.exe -File sets
+        # ExpectingInput with no pipeline; the script is then the only frame of the call stack.
+        if ($PSBoundParameters.ContainsKey('ComputerName') -or ($MyInvocation.ExpectingInput -and (@(Get-PSCallStack).Count -gt 1))) {
+            [Console]::Error.WriteLine('The computer list is empty. Nothing ran.')
+            exit 3
+        }
         Invoke-Repair64BitRelaunch -BoundParameter $PSBoundParameters
         try {
             $arrResult = @(& $sbWork $hashSettings)

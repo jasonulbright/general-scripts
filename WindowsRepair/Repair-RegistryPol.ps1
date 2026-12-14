@@ -16,7 +16,9 @@
         2. Deletes the file.
         3. Runs 'gpupdate /target:computer /force /wait:120' (Machine scope), so Windows
            writes a new file from the domain policy.
-        4. Reads the new file again.
+        4. Reads the new file again. When gpupdate does not return exit code 0, the new file
+           is corrupt, or there is no Machine file, the script restores the backup copy and
+           reports RepairFailed.
         5. On a ConfigMgr client, starts machine policy retrieval, machine policy
            evaluation and a software update scan.
 
@@ -161,6 +163,11 @@ begin {
             [System.Management.Automation.PSCredential]$Credential,
             [int]$ThrottleLimit
         )
+        $objIp = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        $listOwn = @('localhost', $env:COMPUTERNAME, $objIp.HostName)
+        if (-not [string]::IsNullOrEmpty($objIp.DomainName)) {
+            $listOwn += ('{0}.{1}' -f $objIp.HostName, $objIp.DomainName)
+        }
         $hashSeen = @{}
         $listLocal = New-Object -TypeName 'System.Collections.Generic.List[string]'
         $listRemote = New-Object -TypeName 'System.Collections.Generic.List[string]'
@@ -170,9 +177,8 @@ begin {
                 continue
             }
             $hashSeen[$strKey] = $true
-            $strShort = $strName.Split('.')[0]
-            $boolAddress = $strName -match '^\d{1,3}(\.\d{1,3}){3}$'
-            if (($strName -eq '.') -or ($strName -eq 'localhost') -or ((-not $boolAddress) -and ($strShort -eq $env:COMPUTERNAME))) {
+            # An FQDN of another domain with the same short name is another computer.
+            if (($strName -eq '.') -or ($listOwn -contains $strName.TrimEnd('.'))) {
                 $listLocal.Add($strName)
             } else {
                 $listRemote.Add($strName)
@@ -336,7 +342,7 @@ end {
             $strPrevious = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {
-                $LASTEXITCODE = 0
+                $global:LASTEXITCODE = 0
                 $arrOutput = @(& $FilePath @ArgumentList 2>&1 | ForEach-Object -Process { ([string]$_).Replace([string][char]0, '') })
                 $intCode = $LASTEXITCODE
             } finally {
@@ -520,6 +526,7 @@ end {
 
         $strBackupFolder = Join-Path -Path ([System.IO.Path]::GetDirectoryName($hashLog.Path)) -ChildPath 'Backup'
         $listBackup = New-Object -TypeName 'System.Collections.Generic.List[string]'
+        $hashBackup = @{}
         try {
             if (-not (Test-Path -LiteralPath $strBackupFolder)) {
                 [void](New-Item -Path $strBackupFolder -ItemType Directory -Force)
@@ -530,6 +537,7 @@ end {
                 $strBackup = Join-Path -Path $strBackupFolder -ChildPath ('Registry.pol.{0}.{1}' -f $strScope, $strStamp)
                 Copy-Item -LiteralPath $strFile -Destination $strBackup -Force
                 $listBackup.Add($strBackup)
+                $hashBackup[$strScope] = $strBackup
                 Remove-Item -LiteralPath $strFile -Force
                 Write-RepairLog -Message ('Backed up {0} to {1} and deleted it.' -f $strFile, $strBackup)
             }
@@ -552,18 +560,31 @@ end {
         Write-RepairLog -Message ('gpupdate exit code {0}: {1}' -f $objRun.ExitCode, ($objRun.Output -join ' '))
 
         $listAfter = New-Object -TypeName 'System.Collections.Generic.List[string]'
-        $boolBad = $false
+        $listProblem = New-Object -TypeName 'System.Collections.Generic.List[string]'
+        if ($objRun.ExitCode -ne 0) {
+            $listProblem.Add(('gpupdate exit code {0}.' -f $objRun.ExitCode))
+        }
         foreach ($strScope in $listCorrupt) {
             $objAfter = Test-RegistryPolFile -Path (Join-Path -Path $strGpRoot -ChildPath ($strScope + '\Registry.pol'))
             $listAfter.Add(('{0}: {1}' -f $strScope, $objAfter.Reason))
             if (-not $objAfter.Valid) {
-                $boolBad = $true
+                $listProblem.Add(('The new {0} Registry.pol is corrupt too.' -f $strScope))
+            } elseif (($strScope -eq 'Machine') -and (-not $objAfter.Exists)) {
+                $listProblem.Add('gpupdate did not write the Machine Registry.pol.')
             }
         }
-        if ($boolBad) {
+        if ($listProblem.Count -gt 0) {
+            $strRestore = 'The backup was restored.'
+            foreach ($strScope in $listCorrupt) {
+                try {
+                    Copy-Item -LiteralPath $hashBackup[$strScope] -Destination (Join-Path -Path $strGpRoot -ChildPath ($strScope + '\Registry.pol')) -Force
+                } catch {
+                    $strRestore = 'The restore of the backup failed: ' + $_.Exception.Message
+                }
+            }
             $objResult.Status = 'RepairFailed'
             $objResult.ExitCode = 2
-            $objResult.Message = 'The new Registry.pol is corrupt too. ' + ($listAfter -join ' ')
+            $objResult.Message = ('{0} {1} {2}' -f ($listProblem -join ' '), $strRestore, ($listAfter -join ' '))
             Write-RepairLog -Level 'Error' -Message $objResult.Message
             return $objResult
         }
@@ -596,6 +617,12 @@ end {
     }
 
     if ($listComputer.Count -eq 0) {
+        # A computer list that is empty must not run the script here. powershell.exe -File sets
+        # ExpectingInput with no pipeline; the script is then the only frame of the call stack.
+        if ($PSBoundParameters.ContainsKey('ComputerName') -or ($MyInvocation.ExpectingInput -and (@(Get-PSCallStack).Count -gt 1))) {
+            [Console]::Error.WriteLine('The computer list is empty. Nothing ran.')
+            exit 3
+        }
         Invoke-Repair64BitRelaunch -BoundParameter $PSBoundParameters
         try {
             $arrResult = @(& $sbWork $hashSettings)

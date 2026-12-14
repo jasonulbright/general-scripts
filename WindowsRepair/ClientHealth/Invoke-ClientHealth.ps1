@@ -25,7 +25,9 @@
                The tool asks once more before the repair starts (-Confirm:$false skips
                the question).
       -Repair  Repairs all rows that have an automatic repair, or only the checks in
-               -RepairCheck. Add -WhatIf to see what the repair would do.
+               -RepairCheck. A row with Status Available (an on-demand action, for
+               example the Windows Update reset) is repaired only when -RepairCheck
+               names its Id. Add -WhatIf to see what the repair would do.
     Without -Grid and -Repair, the tool only checks and reports.
 
     A repair runs once more in check mode afterwards on the repaired computers, so the
@@ -83,7 +85,8 @@
     Repairs the rows with an automatic repair after the scan.
 
 .PARAMETER RepairCheck
-    With -Repair: only repair these check Ids.
+    With -Repair: only repair these check Ids (wildcards allowed). An 'Available' row needs
+    its exact Id.
 
 .PARAMETER Grid
     Shows the rows in Out-GridView to select the rows to repair.
@@ -284,10 +287,13 @@ end {
         Write-Error -Message ('The target list could not be made: {0}' -f $_.Exception.Message) -ErrorAction Continue
         exit 2
     }
-    $boolAskedForTargets = ($listPipelineName.Count -gt 0) -or
-        (-not [string]::IsNullOrWhiteSpace($ComputerListPath)) -or
-        (-not [string]::IsNullOrWhiteSpace($ADGroup)) -or
-        (-not [string]::IsNullOrWhiteSpace($SearchBase))
+    # A target source that is given but empty must not run the checks here. powershell.exe
+    # -File sets ExpectingInput with no pipeline; the script is then the only stack frame.
+    $boolAskedForTargets = ($MyInvocation.ExpectingInput -and (@(Get-PSCallStack).Count -gt 1)) -or
+        $PSBoundParameters.ContainsKey('ComputerName') -or
+        $PSBoundParameters.ContainsKey('ComputerListPath') -or
+        $PSBoundParameters.ContainsKey('ADGroup') -or
+        $PSBoundParameters.ContainsKey('SearchBase')
     if ($boolAskedForTargets -and ($arrTarget.Count -eq 0)) {
         Write-Warning -Message 'The target sources returned no computer. Nothing ran.'
         exit 3
@@ -345,7 +351,14 @@ end {
             }
         }
     } elseif ($Repair) {
-        $arrSelected = @($arrResult | Where-Object -FilterScript { $_.CanRepair })
+        # An 'Available' row is an on-demand action, not a problem: -RepairCheck must name it.
+        $arrNamed = @()
+        if ($PSBoundParameters.ContainsKey('RepairCheck')) {
+            $arrNamed = @($RepairCheck)
+        }
+        $arrSelected = @($arrResult | Where-Object -FilterScript {
+                $_.CanRepair -and (($_.Status -ne 'Available') -or ($arrNamed -contains $_.CheckId))
+            })
         if ($PSBoundParameters.ContainsKey('RepairCheck')) {
             $arrSelected = @($arrSelected | Where-Object -FilterScript {
                     $strId = $_.CheckId
@@ -419,7 +432,15 @@ end {
     $intExit = Get-ClientHealthExitCode -Result @($hashLast.Values)
     if ($MyInvocation.InvocationName -ne '.') {
         $global:LASTEXITCODE = $intExit
-        if (-not $boolInteractive) {
+        # Only a call from an interactive prompt does not exit. powershell.exe -File has no
+        # caller frame; -Command and -EncodedCommand without -NoExit are not a prompt.
+        $arrStack = @(Get-PSCallStack)
+        $arrHostArg = @([Environment]::GetCommandLineArgs() | Select-Object -Skip 1)
+        $boolHostCommand = (@($arrHostArg -match '^[-/](c|command|e|ec|enc|encodedcommand)$').Count -gt 0) -and
+            (@($arrHostArg -match '^[-/]noe(x(it?)?)?$').Count -eq 0)
+        $boolFromPrompt = $boolInteractive -and ($arrStack.Count -gt 1) -and
+            [string]::IsNullOrEmpty($arrStack[1].ScriptName) -and (-not $boolHostCommand)
+        if (-not $boolFromPrompt) {
             exit $intExit
         }
     }

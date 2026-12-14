@@ -180,6 +180,11 @@ begin {
             [System.Management.Automation.PSCredential]$Credential,
             [int]$ThrottleLimit
         )
+        $objIp = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        $listOwn = @('localhost', $env:COMPUTERNAME, $objIp.HostName)
+        if (-not [string]::IsNullOrEmpty($objIp.DomainName)) {
+            $listOwn += ('{0}.{1}' -f $objIp.HostName, $objIp.DomainName)
+        }
         $hashSeen = @{}
         $listLocal = New-Object -TypeName 'System.Collections.Generic.List[string]'
         $listRemote = New-Object -TypeName 'System.Collections.Generic.List[string]'
@@ -189,9 +194,8 @@ begin {
                 continue
             }
             $hashSeen[$strKey] = $true
-            $strShort = $strName.Split('.')[0]
-            $boolAddress = $strName -match '^\d{1,3}(\.\d{1,3}){3}$'
-            if (($strName -eq '.') -or ($strName -eq 'localhost') -or ((-not $boolAddress) -and ($strShort -eq $env:COMPUTERNAME))) {
+            # An FQDN of another domain with the same short name is another computer.
+            if (($strName -eq '.') -or ($listOwn -contains $strName.TrimEnd('.'))) {
                 $listLocal.Add($strName)
             } else {
                 $listRemote.Add($strName)
@@ -355,7 +359,7 @@ end {
             $strPrevious = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {
-                $LASTEXITCODE = 0
+                $global:LASTEXITCODE = 0
                 $arrOutput = @(& $FilePath @ArgumentList 2>&1 | ForEach-Object -Process { ([string]$_).Replace([string][char]0, '') })
                 $intCode = $LASTEXITCODE
             } finally {
@@ -638,7 +642,9 @@ end {
                 Write-RepairLog -Level 'Error' -Message $objResult.Message
                 return $objResult
             }
-            $arrBackup = @(Get-Content -LiteralPath $Settings.RestoreFrom -Raw | ConvertFrom-Json)
+            # Windows PowerShell 5.1 sends a JSON array down the pipeline as one object.
+            $objBackup = Get-Content -LiteralPath $Settings.RestoreFrom -Raw | ConvertFrom-Json
+            $arrBackup = @($objBackup)
             $intRestored = 0
             $intSkipped = 0
             $intFailed = 0
@@ -744,7 +750,8 @@ end {
             try {
                 foreach ($objTask in @(Get-ScheduledTask -ErrorAction Stop)) {
                     foreach ($objAction in @($objTask.Actions)) {
-                        if ([string]::IsNullOrEmpty($objAction.Execute)) {
+                        # A COM handler action has no Execute property.
+                        if (($null -eq $objAction.PSObject.Properties['Execute']) -or [string]::IsNullOrEmpty($objAction.Execute)) {
                             continue
                         }
                         $listItem.Add([pscustomobject]@{
@@ -935,6 +942,12 @@ end {
     }
 
     if ($listComputer.Count -eq 0) {
+        # A computer list that is empty must not run the script here. powershell.exe -File sets
+        # ExpectingInput with no pipeline; the script is then the only frame of the call stack.
+        if ($PSBoundParameters.ContainsKey('ComputerName') -or ($MyInvocation.ExpectingInput -and (@(Get-PSCallStack).Count -gt 1))) {
+            [Console]::Error.WriteLine('The computer list is empty. Nothing ran.')
+            exit 3
+        }
         Invoke-Repair64BitRelaunch -BoundParameter $PSBoundParameters
         try {
             $arrResult = @(& $sbWork $hashSettings)

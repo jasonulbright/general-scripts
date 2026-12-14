@@ -17,6 +17,8 @@
     profiles and orphaned items.
 
     With no -ComputerName, the script runs Invoke-UserProfileCleanup.ps1 on this computer.
+    A -ComputerName or pipeline list that is empty stops the run. When the caller has
+    $WhatIfPreference set, -Remove is not used.
 
     The session sets the execution policy of its own process to Bypass. When Group Policy
     sets the execution policy, that setting wins and the run can fail.
@@ -25,6 +27,7 @@
         0  The run finished. With -Remove, nothing failed. Without -Remove, nothing was found.
         1  Without -Remove: items were found and not removed.
         2  With -Remove: an item could not be removed. Or the engine or the copy failed.
+           Or -ComputerName or the pipeline gave no computer name, and nothing ran.
         4  A remote computer did not answer (WinRM).
     With more than one computer, the code with the highest severity is returned
     (2, 4, 1, 0).
@@ -153,6 +156,13 @@ process {
 }
 
 end {
+    # A WhatIf preference from the caller is a dry run: nothing is removed. It also must not
+    # skip the copy to the target or the close of the sessions.
+    if ($WhatIfPreference -and $Remove) {
+        Write-Warning -Message '$WhatIfPreference is set: -Remove is not used.'
+        $Remove = [switch]$false
+    }
+    $WhatIfPreference = $false
     $strInvoke = Join-Path -Path $PSScriptRoot -ChildPath 'Invoke-UserProfileCleanup.ps1'
     $strEngine = Join-Path -Path $PSScriptRoot -ChildPath 'UserProfileCleanup.Engine.ps1'
     foreach ($strFile in @($strInvoke, $strEngine)) {
@@ -177,7 +187,13 @@ end {
 
     $listResult = New-Object -TypeName 'System.Collections.Generic.List[object]'
     if ($listComputer.Count -eq 0) {
-        $LASTEXITCODE = 0
+        # A computer list that is empty must not run the cleanup here. powershell.exe -File sets
+        # ExpectingInput with no pipeline; the script is then the only frame of the call stack.
+        if ($PSBoundParameters.ContainsKey('ComputerName') -or ($MyInvocation.ExpectingInput -and (@(Get-PSCallStack).Count -gt 1))) {
+            [Console]::Error.WriteLine('The computer list is empty. Nothing ran.')
+            exit 2
+        }
+        $global:LASTEXITCODE = 0
         $arrOutput = @(& $strInvoke @hashArg | ForEach-Object -Process { [string]$_ })
         $listResult.Add((ConvertTo-CleanupResult -Name $env:COMPUTERNAME -ScriptExitCode $LASTEXITCODE -Output $arrOutput -Removing ([bool]$Remove)))
     } else {
@@ -226,7 +242,7 @@ end {
                     $objRun = Invoke-Command -Session $objSession -ErrorAction Stop -ArgumentList $strRemoteFolder, $hashArg -ScriptBlock {
                         param ([string]$Folder, [hashtable]$Argument)
                         Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction SilentlyContinue
-                        $LASTEXITCODE = 0
+                        $global:LASTEXITCODE = 0
                         try {
                             $arrOut = @(& (Join-Path -Path $Folder -ChildPath 'Invoke-UserProfileCleanup.ps1') @Argument | ForEach-Object -Process { [string]$_ })
                             $intCode = $LASTEXITCODE

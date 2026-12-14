@@ -572,7 +572,8 @@ $hashUi['CbOnlyIssues'].Add_Click({ Update-UiFilter })
 
 $hashUi['BtnSelectRepairable'].Add_Click({
         foreach ($objView in $tblResult.DefaultView) {
-            if ([bool]$objView['CanRepair']) {
+            # An 'Available' row is an on-demand action: the user ticks it by hand.
+            if ([bool]$objView['CanRepair'] -and ([string]$objView['Status'] -ne 'Available')) {
                 $objView['Selected'] = $true
             }
         }

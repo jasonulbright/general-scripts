@@ -89,8 +89,13 @@
         }
 
         $arrRemovable = @($listItem | Where-Object -FilterScript { -not $_.Persist })
-        $intTotalMB = [math]::Round((($listItem | Measure-Object -Property 'SizeKB' -Sum).Sum) / 1024)
-        $intRemovableMB = [math]::Round((($arrRemovable | Measure-Object -Property 'SizeKB' -Sum).Sum) / 1024)
+        # Measure-Object on an empty list has no Sum property under strict mode.
+        $lngTotalKB = [int64]0
+        foreach ($objItem in $listItem) { $lngTotalKB += $objItem.SizeKB }
+        $lngRemovableKB = [int64]0
+        foreach ($objItem in $arrRemovable) { $lngRemovableKB += $objItem.SizeKB }
+        $intTotalMB = [math]::Round($lngTotalKB / 1024)
+        $intRemovableMB = [math]::Round($lngRemovableKB / 1024)
         $intPersistCount = $listItem.Count - $arrRemovable.Count
         $intFreePercent = 100
         if ($intCacheSizeMB -gt 0) {
@@ -144,7 +149,9 @@
                 Message = ('The client cache COM object did not answer: {0}' -f $_.Exception.Message)
             }
         }
-        $intRemovableMB = [math]::Round((($arrRemovable | Measure-Object -Property 'ContentSize' -Sum).Sum) / 1024)
+        $lngRemovableKB = [int64]0
+        foreach ($objElement in $arrRemovable) { $lngRemovableKB += [int64]$objElement.ContentSize }
+        $intRemovableMB = [math]::Round($lngRemovableKB / 1024)
         if ($arrRemovable.Count -eq 0) {
             return [pscustomobject]@{
                 Status = 'Healthy'
@@ -169,7 +176,9 @@
         }
         # Read the cache again: DeleteCacheElement skips items in use without an error.
         $arrLeft = @($objResource.GetCacheInfo().GetCacheElements() | Where-Object -FilterScript { -not ($_.ContentFlags -band 0x200) })
-        $intLeftMB = [math]::Round((($arrLeft | Measure-Object -Property 'ContentSize' -Sum).Sum) / 1024)
+        $lngLeftKB = [int64]0
+        foreach ($objElement in $arrLeft) { $lngLeftKB += [int64]$objElement.ContentSize }
+        $intLeftMB = [math]::Round($lngLeftKB / 1024)
         $strMessage = ('Asked the client to delete {0} items ({1} MB). {2} removable items ({3} MB) are left (in use or downloading).' -f $intDeleted, $intRemovableMB, $arrLeft.Count, $intLeftMB)
         if ($listFailed.Count -gt 0) {
             return [pscustomobject]@{
