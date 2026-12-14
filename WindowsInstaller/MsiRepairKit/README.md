@@ -79,7 +79,8 @@ Both scripts:
 4. Write the known-good registry data. When the install folder on this
    computer is not the captured folder, the paths are changed to the local
    folder. A component value that already exists with another path is kept
-   and logged.
+   and logged. A source list value that already exists is kept. A
+   `LocalPackage` value whose file exists is kept.
 5. Put back missing package cache files, cached patches, cached transforms
    and icons, and the cached bundle program. Existing files are not
    changed.
@@ -88,15 +89,22 @@ Both scripts:
    (`Installer.Product` and `Installer.Patch`, machine context): add the
    folder as network source 1, set the package name when it differs, and
    set the folder as the last used source. Windows Installer checks the
-   last used source first. The script does not write the source list keys
-   itself. When Windows Installer does not accept the source, the repair of
-   that product does not run and the step reports `Failed`.
+   last used source first. This step does not write the source list keys
+   directly; only step 4 writes captured source list values, and only where
+   this computer has none. When Windows Installer does not accept the
+   source, the repair of that product does not run and the step reports
+   `Failed`.
 7. Run `msiexec /fvomus <ProductCode> /qn /norestart /l*v <log>` for each
    product.
 
 `Repair-Remove.ps1` then runs the bundle `/uninstall` or the setup
 program's quiet uninstall command, and `msiexec /x` with
-`IGNOREDEPENDENCIES=ALL` for each product that is still installed.
+`IGNOREDEPENDENCIES=ALL` for each product that is still installed. A
+product whose WiX dependency provider lists a dependent that is not a bundle
+of the kit is shared with another application. It is not uninstalled, and
+the log names the dependents. The Uninstall entry of a bundle or setup
+program is removed only when all its products are gone. An entry with no
+product in the kit is removed only when its own uninstall step succeeded.
 
 The run folder is `logs\<time>` in the kit folder, or
 `%ProgramData%\MsiRepairKit\<kit>\<time>` when the kit folder is read-only.
@@ -106,7 +114,9 @@ registry backup.
 Exit codes: `0` success, `3010` success with a restart required, `1`
 failure.
 
-Add `-WhatIf` to see the steps without a change.
+Add `-WhatIf` to see the steps without a change. With `-WhatIf` no run
+folder, `repair.log` or registry backup is made; the messages go to the
+console only.
 
 ### Restore
 

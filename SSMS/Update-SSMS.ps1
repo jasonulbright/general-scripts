@@ -112,7 +112,7 @@
 [OutputType([void])]
 param (
     [ValidateNotNullOrEmpty()]
-    [string[]]$InstallerPath = @($PSScriptRoot),
+    [string[]]$InstallerPath,
 
     [ValidateNotNullOrEmpty()]
     [string]$LogPath = (Join-Path -Path $env:windir -ChildPath 'Logs\Update-SSMS.log'),
@@ -125,6 +125,12 @@ param (
 )
 
 Set-StrictMode -Version Latest
+
+# Windows PowerShell 5.1 leaves $PSScriptRoot empty in a param() default when
+# powershell.exe -File runs the script, so the default is set here.
+if (-not $PSBoundParameters.ContainsKey('InstallerPath')) {
+    $InstallerPath = @($PSScriptRoot)
+}
 
 $script:strProductId = 'Microsoft.VisualStudio.Product.SSMS'
 $script:arrSupportedMajorVersions = @(21, 22)

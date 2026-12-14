@@ -153,7 +153,7 @@ param (
 
     [Parameter(ParameterSetName = 'Capture')]
     [ValidateNotNullOrEmpty()]
-    [string]$OutputPath = $PSScriptRoot,
+    [string]$OutputPath,
 
     [Parameter(ParameterSetName = 'Capture')]
     [ValidateNotNullOrEmpty()]
@@ -170,7 +170,7 @@ param (
 
     [Parameter(ParameterSetName = 'Repair')]
     [ValidateNotNullOrEmpty()]
-    [string]$KitPath = $PSScriptRoot,
+    [string]$KitPath,
 
     [Parameter(ParameterSetName = 'Repair', Mandatory = $true)]
     [ValidateSet('Install', 'Remove')]
@@ -186,6 +186,15 @@ param (
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# Windows PowerShell 5.1 leaves $PSScriptRoot empty in a param() default when
+# powershell.exe -File runs the script, so these defaults are set here.
+if (-not $PSBoundParameters.ContainsKey('OutputPath')) {
+    $OutputPath = $PSScriptRoot
+}
+if (-not $PSBoundParameters.ContainsKey('KitPath')) {
+    $KitPath = $PSScriptRoot
+}
 
 #region Constants
 $script:strUninstall64 = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
@@ -3161,6 +3170,67 @@ function Get-KitWorkFolder {
 }
 
 
+function Test-KitLocalValueKept {
+    # .SYNOPSIS
+    # Tests if repair keeps a registry value of this computer in place of the
+    # captured value.
+    #
+    # .DESCRIPTION
+    # A value of a product or patch source list is kept when it exists,
+    # because it names the sources of this computer. A LocalPackage value of
+    # UserData is kept when the file that it names exists, because it is the
+    # cached package of this computer. Every other value is not kept.
+    #
+    # .PARAMETER Path
+    # The key path under HKEY_LOCAL_MACHINE.
+    #
+    # .PARAMETER Name
+    # The value name.
+    #
+    # .PARAMETER ExistingValue
+    # The value data on this computer, or $null when the value does not exist.
+    #
+    # .EXAMPLE
+    # Test-KitLocalValueKept -Path $strPath -Name 'LocalPackage' -ExistingValue 'C:\Windows\Installer\1a2b.msi'
+    # # Returns $true when the path is a UserData key and the file exists.
+    #
+    # .INPUTS
+    # None.
+    #
+    # .OUTPUTS
+    # [System.Boolean] $true when the value is kept, else $false.
+    #
+    # .NOTES
+    # This function is private to this script; its contract is internal.
+    # Version: 1.0.20261214.0
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string]$Name,
+
+        [AllowNull()]
+        [object]$ExistingValue
+    )
+
+    if ($null -eq $ExistingValue) {
+        return $false
+    }
+    if ($Path -match '\\Classes\\Installer\\(Products|Patches)\\[0-9A-F]{32}\\SourceList(\\|$)') {
+        return $true
+    }
+    if (($Name -eq 'LocalPackage') -and ($Path -match '\\Installer\\UserData\\S-1-5-18\\(Products\\[0-9A-F]{32}\\InstallProperties|Patches\\[0-9A-F]{32})$')) {
+        $strFile = [Environment]::ExpandEnvironmentVariables([string]$ExistingValue)
+        return ((-not [string]::IsNullOrWhiteSpace($strFile)) -and (Test-Path -LiteralPath $strFile -PathType Leaf))
+    }
+    return $false
+}
+
+
 function Invoke-ProcessStep {
     # .SYNOPSIS
     # Starts a program, waits for it and returns a step record.
@@ -3416,8 +3486,11 @@ function Invoke-MsiRepairKitAction {
     #    products with the same upgrade code. Stops when one is different.
     # 3. Saves the current registry data of the kit keys and values.
     # 4. Writes the known-good registry data. Install folders are changed to
-    #    the local folder. Component values that exist with another path are
-    #    not changed.
+    #    the local folder. Component values that exist with another path,
+    #    source list values that exist and a LocalPackage whose file exists
+    #    are not changed.
+    #    With WhatIf, steps 3 and 4 change nothing, no run folder is made and
+    #    the messages go to the console only.
     # 5. Restores missing package cache files, cached patches and cached
     #    bundle programs.
     # 6. Adds the kit folders to the source lists.
@@ -3478,9 +3551,16 @@ function Invoke-MsiRepairKitAction {
     $arrProduct = @($objManifest.Products)
     $arrParent = @($objManifest.Parents)
 
-    $strRunFolder = Get-KitWorkFolder -KitRoot $strKitRoot -KitName ([string]$objManifest.KitName)
-    $script:strLogFile = Join-Path -Path $strRunFolder -ChildPath 'repair.log'
-    Write-KitLog -Message ('Kit {0}, action {1}. Run folder: {2}' -f $objManifest.KitName, $Action, $strRunFolder)
+    if ($WhatIfPreference) {
+        # The path only appears in the WhatIf messages. No folder is made and
+        # no log file is set.
+        $strRunFolder = Join-Path -Path (Join-Path -Path $strKitRoot -ChildPath 'logs') -ChildPath (Get-Date -Format 'yyyyMMdd-HHmmss')
+        Write-KitLog -Message ('Kit {0}, action {1}. WhatIf: no run folder, log or registry backup is made.' -f $objManifest.KitName, $Action)
+    } else {
+        $strRunFolder = Get-KitWorkFolder -KitRoot $strKitRoot -KitName ([string]$objManifest.KitName)
+        $script:strLogFile = Join-Path -Path $strRunFolder -ChildPath 'repair.log'
+        Write-KitLog -Message ('Kit {0}, action {1}. Run folder: {2}' -f $objManifest.KitName, $Action, $strRunFolder)
+    }
 
     Write-KitLog -Message 'Checking the kit files.'
     $listProblem = New-Object -TypeName 'System.Collections.Generic.List[string]'
@@ -3553,25 +3633,31 @@ function Invoke-MsiRepairKitAction {
             Write-KitLog -Message $strProblem -Level Warning
         }
         $script:intExitCode = 1
-        throw ('The repair stopped before a change. {0} problem(s), listed above and in {1}.' -f $listProblem.Count, $script:strLogFile)
+        $strWhere = 'listed above'
+        if ($null -ne $script:strLogFile) {
+            $strWhere = 'listed above and in {0}' -f $script:strLogFile
+        }
+        throw ('The repair stopped before a change. {0} problem(s), {1}.' -f $listProblem.Count, $strWhere)
     }
 
-    $strBackupPath = Join-Path -Path $strRunFolder -ChildPath 'registry-backup.json'
-    Write-KitLog -Message ('Saving the current registry data to {0}.' -f $strBackupPath)
-    $listBackup = New-Object -TypeName 'System.Collections.Generic.List[pscustomobject]'
-    foreach ($objEntry in $arrEntry) {
-        if ([string]$objEntry.Scope -eq 'Key') {
-            foreach ($objCurrent in @(Export-RegistryKeyEntry -Path ([string]$objEntry.Path))) {
-                $listBackup.Add($objCurrent)
-            }
-        } else {
-            $arrName = @(@($objEntry.Values) | ForEach-Object { [string]$_.Name })
-            foreach ($objCurrent in @(Export-RegistryValueEntry -Path ([string]$objEntry.Path) -ValueName $arrName)) {
-                $listBackup.Add($objCurrent)
+    if (-not $WhatIfPreference) {
+        $strBackupPath = Join-Path -Path $strRunFolder -ChildPath 'registry-backup.json'
+        Write-KitLog -Message ('Saving the current registry data to {0}.' -f $strBackupPath)
+        $listBackup = New-Object -TypeName 'System.Collections.Generic.List[pscustomobject]'
+        foreach ($objEntry in $arrEntry) {
+            if ([string]$objEntry.Scope -eq 'Key') {
+                foreach ($objCurrent in @(Export-RegistryKeyEntry -Path ([string]$objEntry.Path))) {
+                    $listBackup.Add($objCurrent)
+                }
+            } else {
+                $arrName = @(@($objEntry.Values) | ForEach-Object { [string]$_.Name })
+                foreach ($objCurrent in @(Export-RegistryValueEntry -Path ([string]$objEntry.Path) -ValueName $arrName)) {
+                    $listBackup.Add($objCurrent)
+                }
             }
         }
+        Write-KitJson -InputObject ([pscustomobject]@{ SchemaVersion = $script:intSchemaVersion; Entries = $listBackup.ToArray() }) -Path $strBackupPath
     }
-    Write-KitJson -InputObject ([pscustomobject]@{ SchemaVersion = $script:intSchemaVersion; Entries = $listBackup.ToArray() }) -Path $strBackupPath
 
     $listPrefix = New-Object -TypeName 'System.Collections.Generic.List[pscustomobject]'
     foreach ($objProduct in $arrProduct) {
@@ -3587,6 +3673,7 @@ function Invoke-MsiRepairKitAction {
     $strComponentRoot = $script:strUserData + '\Components\'
     $intWritten = 0
     $intKept = 0
+    $intKeptLocal = 0
     if ($script:objCmdlet.ShouldProcess(('{0} registry keys' -f $arrEntry.Count), 'Write the known-good registry data')) {
         foreach ($objEntry in $arrEntry) {
             $strPath = [string]$objEntry.Path
@@ -3608,6 +3695,11 @@ function Invoke-MsiRepairKitAction {
                             continue
                         }
                     }
+                    $objExisting = $objKey.GetValue($objWrite.Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                    if (Test-KitLocalValueKept -Path $strPath -Name $objWrite.Name -ExistingValue $objExisting) {
+                        $intKeptLocal++
+                        continue
+                    }
                     Set-RegistryValueRecord -Key $objKey -Record $objWrite
                     $intWritten++
                 }
@@ -3615,7 +3707,7 @@ function Invoke-MsiRepairKitAction {
                 $objKey.Close()
             }
         }
-        Write-KitLog -Message ('Registry: {0} value(s) written, {1} component path(s) kept.' -f $intWritten, $intKept)
+        Write-KitLog -Message ('Registry: {0} value(s) written, {1} component path(s) and {2} source list or LocalPackage value(s) of this computer kept.' -f $intWritten, $intKept, $intKeptLocal)
     }
 
     foreach ($objProduct in $arrProduct) {
@@ -3629,6 +3721,10 @@ function Invoke-MsiRepairKitAction {
         }
         foreach ($objPatch in @($objProduct.Patches)) {
             $strLocal = [string]$objPatch.LocalPackage
+            $strRegistered = [string](Get-RegistryValueData -Path ($script:strUserData + '\Patches\' + [string]$objPatch.PackedPatchCode) -Name 'LocalPackage')
+            if ((-not [string]::IsNullOrWhiteSpace($strRegistered)) -and (Test-Path -LiteralPath $strRegistered -PathType Leaf)) {
+                continue
+            }
             if ((-not [string]::IsNullOrEmpty($strLocal)) -and (-not (Test-Path -LiteralPath $strLocal -PathType Leaf))) {
                 $strKitPatch = Join-Path -Path (Join-Path -Path $strKitRoot -ChildPath ([string]$objPatch.KitFolder)) -ChildPath ([string]$objPatch.PackageName)
                 if ($script:objCmdlet.ShouldProcess($strLocal, 'Restore the cached patch package')) {
@@ -3705,10 +3801,12 @@ function Invoke-KitRemoval {
     # .DESCRIPTION
     # Runs the cached bundle with /uninstall, or the QuietUninstallString of
     # a setup entry. Then runs msiexec /x with IGNOREDEPENDENCIES=ALL for
-    # each product that is still installed, in the reverse order. Then
-    # removes the Uninstall entry and the dependency provider key of each
-    # parent entry whose products are all removed, and the package cache
-    # folder of a bundle.
+    # each product that is still installed, in the reverse order. A product
+    # whose dependency provider has a dependent that is not a bundle of the
+    # kit is shared and is not uninstalled. Then removes the Uninstall entry
+    # and the dependency provider key of each parent entry whose products are
+    # all removed, and the package cache folder of a bundle. An entry with no
+    # products is removed only when its own uninstall step succeeded.
     #
     # .PARAMETER Manifest
     # The kit manifest.
@@ -3740,16 +3838,26 @@ function Invoke-KitRemoval {
     )
 
     $arrProduct = @($Manifest.Products)
+    $hashsetUninstalled = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+    $arrKitBundle = @(@($Manifest.Parents) | Where-Object { [string]$_.Type -eq 'Bundle' } | ForEach-Object { [string]$_.KeyName })
     foreach ($objParent in @($Manifest.Parents)) {
         if ([string]$objParent.Type -eq 'Bundle') {
             $strBundle = [string]$objParent.BundleCachePath
             if ((-not [string]::IsNullOrEmpty($strBundle)) -and (Test-Path -LiteralPath $strBundle -PathType Leaf)) {
                 $strLog = Join-Path -Path $RunFolder -ChildPath ('{0}-uninstall.log' -f $objParent.KeyName)
-                Invoke-ProcessStep -FilePath $strBundle -ArgumentText ('/uninstall /quiet /norestart /log "{0}"' -f $strLog) -Step 'UninstallBundle' -Code ([string]$objParent.KeyName) -Name ([string]$objParent.DisplayName) -LogPath $strLog
+                $objStep = Invoke-ProcessStep -FilePath $strBundle -ArgumentText ('/uninstall /quiet /norestart /log "{0}"' -f $strLog) -Step 'UninstallBundle' -Code ([string]$objParent.KeyName) -Name ([string]$objParent.DisplayName) -LogPath $strLog
+                if (@('Succeeded', 'RestartRequired') -contains $objStep.Result) {
+                    [void]$hashsetUninstalled.Add([string]$objParent.KeyName)
+                }
+                $objStep
             }
         } elseif (([string]$objParent.Type -eq 'Setup') -and (-not [string]::IsNullOrEmpty([string]$objParent.QuietUninstallString))) {
             $strCommand = Join-Path -Path $env:SystemRoot -ChildPath 'System32\cmd.exe'
-            Invoke-ProcessStep -FilePath $strCommand -ArgumentText ('/d /c "{0}"' -f $objParent.QuietUninstallString) -Step 'UninstallSetup' -Code ([string]$objParent.KeyName) -Name ([string]$objParent.DisplayName)
+            $objStep = Invoke-ProcessStep -FilePath $strCommand -ArgumentText ('/d /c "{0}"' -f $objParent.QuietUninstallString) -Step 'UninstallSetup' -Code ([string]$objParent.KeyName) -Name ([string]$objParent.DisplayName)
+            if (@('Succeeded', 'RestartRequired') -contains $objStep.Result) {
+                [void]$hashsetUninstalled.Add([string]$objParent.KeyName)
+            }
+            $objStep
         }
     }
 
@@ -3760,14 +3868,26 @@ function Invoke-KitRemoval {
             Write-KitLog -Message ('{0} is not installed any more.' -f $objProduct.ProductName)
             continue
         }
+        # IGNOREDEPENDENCIES=ALL also removes a package that other
+        # applications need, so check the dependents first.
+        $arrShared = @(Get-DependencyProvider | Where-Object { $_.Code -eq [string]$objProduct.ProductCode } | ForEach-Object { $_.Dependents } | Where-Object { $arrKitBundle -notcontains $_ } | Sort-Object -Unique)
+        if ($arrShared.Count -gt 0) {
+            Write-KitLog -Message ('{0} is shared: {1} also need(s) it. It is not uninstalled.' -f $objProduct.ProductName, ($arrShared -join ', ')) -Level Warning
+            continue
+        }
         $strLog = Join-Path -Path $RunFolder -ChildPath ('{0}-uninstall.log' -f $objProduct.ProductCode)
         Invoke-ProcessStep -FilePath $strMsiexec -ArgumentText ('/x {0} /qn /norestart IGNOREDEPENDENCIES=ALL /l*v "{1}"' -f $objProduct.ProductCode, $strLog) -Step 'Uninstall' -Code ([string]$objProduct.ProductCode) -Name ([string]$objProduct.ProductName) -LogPath $strLog
     }
 
     foreach ($objParent in @($Manifest.Parents)) {
-        $arrRemaining = @(@($objParent.ProductCodes) | Where-Object { Test-RegistryKey -Path ($script:strClassesInstaller + '\Products\' + (ConvertTo-PackedGuid -Guid ([string]$_))) })
+        $arrCode = @(@($objParent.ProductCodes) | Where-Object { -not [string]::IsNullOrEmpty([string]$_) })
+        $arrRemaining = @($arrCode | Where-Object { Test-RegistryKey -Path ($script:strClassesInstaller + '\Products\' + (ConvertTo-PackedGuid -Guid ([string]$_))) })
         if ($arrRemaining.Count -gt 0) {
             Write-KitLog -Message ('{0}: {1} product(s) are still installed. The entry is kept.' -f $objParent.DisplayName, $arrRemaining.Count) -Level Warning
+            continue
+        }
+        if (($arrCode.Count -eq 0) -and (-not $hashsetUninstalled.Contains([string]$objParent.KeyName))) {
+            Write-KitLog -Message ('{0}: the kit has no product of this entry and its uninstall step did not succeed. The entry is kept.' -f $objParent.DisplayName) -Level Warning
             continue
         }
         if (Test-RegistryKey -Path ([string]$objParent.RegistryPath)) {

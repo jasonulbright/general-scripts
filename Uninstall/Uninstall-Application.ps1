@@ -65,7 +65,9 @@
 # .PARAMETER Version
 # The DisplayVersion to find. With wildcards, the script compares the text.
 # Without wildcards, the version matches when the text is equal, or when both
-# values are version numbers that are equal (1.2 equals 1.2.0.0).
+# values are version numbers that are equal (1.2 equals 1.2.0.0). A value with
+# other text, such as 1.2-beta, or with more than four groups is not a version
+# number here.
 #
 # .PARAMETER MinimumVersion
 # Selects entries with a DisplayVersion equal to or higher than this version.
@@ -179,7 +181,7 @@
 #   9001  More than one entry matched and -All is not set. Nothing ran.
 #   9002  The script cannot build a silent command for an entry: an EXE of
 #         unknown type with no QuietUninstallString and no -Arguments, a
-#         ClickOnce entry, a missing uninstaller file, or an MSI of another
+#         ClickOnce entry, a missing uninstaller file, or an entry of another
 #         user.
 #   9003  The uninstaller returned 0 but the entry is still present.
 #   Other The exit code of the uninstaller.
@@ -189,10 +191,11 @@
 # .NOTES
 # Run in Windows PowerShell 5.1 or PowerShell 7, in a 64-bit or 32-bit
 # process. A machine entry needs an administrator. A user entry runs in the
-# context of that user. When the script runs as SYSTEM, it can uninstall
-# another user's EXE entry, but the uninstaller then runs as SYSTEM. It never
-# uninstalls another user's MSI entry, because Windows Installer manages a
-# per-user product in the context of its user. All parameters must be named.
+# context of that user. When the script runs as SYSTEM, it lists the entries
+# of other users but never uninstalls them. The user writes the uninstall
+# command of such an entry, so it would let that user run code as SYSTEM. A
+# per-user MSI product is also managed in the context of its user. To
+# uninstall it, run the script as that user. All parameters must be named.
 #
 # The script waits for the uninstaller and for every process that it starts.
 # NSIS, Inno Setup and WiX Burn uninstallers start a copy of themselves and
@@ -458,10 +461,14 @@ function ConvertTo-UninstallVersion {
     # Takes the leading number groups of the text (a leading "v" is ignored,
     # a comma counts as a dot), keeps at most four groups and fills the
     # missing groups with 0. "24.09" becomes 24.9.0.0. Text with no leading
-    # number gives $null.
+    # number gives $null. With -Whole, text before or after the version number
+    # (a suffix, or a fifth group) also gives $null.
     #
     # .PARAMETER Text
     # The version text, for example a DisplayVersion.
+    #
+    # .PARAMETER Whole
+    # Requires the whole text to be a version number of one to four groups.
     #
     # .EXAMPLE
     # ConvertTo-UninstallVersion -Text '8.0.4310.11 (build 7)'
@@ -486,10 +493,16 @@ function ConvertTo-UninstallVersion {
     param (
         [Parameter(Mandatory = $true)]
         [AllowEmptyString()]
-        [string]$Text
+        [string]$Text,
+
+        [switch]$Whole
     )
 
-    $objMatch = [regex]::Match($Text, '^\s*[vV]?(?<number>\d+(?:[.,]\d+){0,3})')
+    $strPattern = '^\s*[vV]?(?<number>\d+(?:[.,]\d+){0,3})'
+    if ($Whole) {
+        $strPattern += '\s*$'
+    }
+    $objMatch = [regex]::Match($Text, $strPattern)
     if (-not $objMatch.Success) {
         return $null
     }
@@ -566,8 +579,8 @@ function Test-UninstallEntryMatch {
                 return $false
             }
         } elseif (-not [string]::Equals($Entry.DisplayVersion, $strWanted, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $versionWanted = ConvertTo-UninstallVersion -Text $strWanted
-            $versionEntry = ConvertTo-UninstallVersion -Text $Entry.DisplayVersion
+            $versionWanted = ConvertTo-UninstallVersion -Text $strWanted -Whole
+            $versionEntry = ConvertTo-UninstallVersion -Text $Entry.DisplayVersion -Whole
             if ($null -eq $versionWanted -or $null -eq $versionEntry -or $versionWanted -ne $versionEntry) {
                 return $false
             }
@@ -1424,6 +1437,13 @@ function New-UninstallPlan {
     #endregion MSI
 
     #region Source string
+    # Only SYSTEM sees another user's entry. That user writes its command line,
+    # so the script does not read, test or run it.
+    if ($Entry.IsOtherUser) {
+        $objPlan.InstallerType = 'Exe'
+        $objPlan.Reason = ('The entry belongs to the user {0}. Its uninstall command comes from that user and does not run as {1}. Run the script as that user.' -f $Entry.UserSid, $script:strCurrentSid)
+        return $objPlan
+    }
     $strSource = ''
     $strSourceName = ''
     if ($InstallerType -eq 'Auto' -and -not [string]::IsNullOrEmpty($Entry.QuietUninstallString)) {
@@ -1485,9 +1505,6 @@ function New-UninstallPlan {
     if (-not $objCommand.Exists) {
         $objPlan.Reason = ('The uninstaller {0} is not on the device. The entry may be orphaned: see Registry\Remove-AppRegistryEntries.ps1.' -f $objCommand.FilePath)
         return $objPlan
-    }
-    if ($Entry.IsOtherUser) {
-        Write-UninstallLog -Level Warning -Message ('{0} is an entry of the user {1}. The uninstaller runs as {2}, not as that user.' -f $Entry.DisplayName, $Entry.UserSid, $script:strCurrentSid)
     }
     #endregion Source string
 
@@ -1611,6 +1628,10 @@ function Wait-UninstallProcessTree {
             return $Process.WaitForExit($intLeft)
         }
         $arrProcess = @()
+        # Read the exit state before the snapshot. A process that exits after
+        # this read is still counted as running, so the next snapshot shows any
+        # child that it started just before the exit.
+        $boolExited = $Process.HasExited
         try {
             $arrProcess = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId, CreationDate -ErrorAction Stop)
         } catch {
@@ -1619,6 +1640,7 @@ function Wait-UninstallProcessTree {
             $boolCimWorks = $false
             continue
         }
+        $boolRunning = -not $boolExited
         $boolAdded = $true
         while ($boolAdded) {
             $boolAdded = $false
@@ -1635,7 +1657,6 @@ function Wait-UninstallProcessTree {
                 }
             }
         }
-        $boolRunning = -not $Process.HasExited
         if (-not $boolRunning) {
             foreach ($objItem in $arrProcess) {
                 $intId = [int]$objItem.ProcessId
