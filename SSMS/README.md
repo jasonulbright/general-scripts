@@ -20,6 +20,10 @@ Put the SSMS 21 and SSMS 22 offline layouts in the folder of the script, one lay
 
 `-Force` closes running SSMS processes. Without it, the installer returns 1003 or 8006 when SSMS is in use. `-IncludePreview` also updates Preview channel instances. `-SkipUpdateSettings` skips `modifySettings`.
 
+The per-instance settings are stored in `%ProgramData%\Microsoft\VisualStudio\Packages\_Instances\<id>\state.json`, under `properties` (`removeOos`, `includeRecommended`).
+
+A `vs_SSMS.exe` without layout files carries only the minor version (for example 22.13.0). An installed build of the same minor version counts as current. Use an offline layout to compare full build numbers.
+
 ## Exit codes
 
 | Code | Meaning |
