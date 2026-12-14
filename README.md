@@ -18,6 +18,7 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | [Office/](Office/) | Tools for Microsoft Office files. |
 | [Teams/](Teams/) | Tools for Microsoft Teams. |
 | [Registry/](Registry/) | Tools that search, clean or build registry data. |
+| [Uninstall/](Uninstall/) | Tools that remove installed applications. |
 | [native-installers/](native-installers/) | Read-only metadata readers for Windows installer formats. |
 | [CHANGELOG.md](CHANGELOG.md) | History of the changes, newest first. |
 | [LICENSE](LICENSE) | MIT license. |
@@ -103,6 +104,12 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | [Remove-AppRegistryEntries.ps1](Registry/Remove-AppRegistryEntries.ps1) | Remove orphaned or corrupt application registry entries from Uninstall and Installer hives when the original MSI source is missing. Supports wildcard matching on DisplayName, DisplayVersion, and Publisher with AND logic. |
 | [Search-ARPEntries.ps1](Registry/Search-ARPEntries.ps1) | Read-only ARP search across HKLM Uninstall (x64 + x86) and HKCR Installer\Products. AND-matched wildcards on DisplayName, DisplayVersion, and Publisher. |
 | [New-SpecExecBitmask.ps1](Registry/New-SpecExecBitmask.ps1) | WPF helper that builds the `FeatureSettingsOverride` / `FeatureSettingsOverrideMask` bitmask from checkbox-selected mitigations (Intel bundle, BHI, AMD BTC, AMD Inception) and HT state, then writes a small remediation `.ps1`. Bit values per KB4072698 / KB4073119. Deploy targets: `MECM/Collections/New-SpecExecTargetCollections.ps1`. |
+
+## Uninstall
+
+| Script | Description |
+|---|---|
+| [Uninstall-Application.ps1](Uninstall/Uninstall-Application.ps1) | Finds an application in Add or Remove Programs by `-Name`, `-Version` (or a version range) and `-Publisher`, and uninstalls it silently. MSI: `msiexec /x {ProductCode} /qn` with a log. EXE: the QuietUninstallString, or the UninstallString with the silent switches of Inno Setup, NSIS, WiX Burn, InstallShield or Squirrel. `-Arguments` adds to or replaces the arguments. Waits for all child processes, checks that the entry is gone, and returns a clear exit code. `-ListOnly` and `-WhatIf` run nothing. |
 
 ## CodeQuality
 

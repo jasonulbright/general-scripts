@@ -2,6 +2,11 @@
 
 All notable changes to General Scripts are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Uninstall/Uninstall-Application.ps1** -- finds an application in Add or Remove Programs by name, version (exact, wildcard or a range) and publisher, and uninstalls it silently. Reads the machine entries (64-bit and 32-bit) and the user entries. Windows Installer: `msiexec.exe /x {ProductCode} /qn /norestart REBOOT=ReallySuppress` with a verbose log. EXE: the QuietUninstallString, or the UninstallString with the silent switches of the detected installer (Inno Setup, NSIS, WiX Burn, InstallShield, Squirrel). `-Arguments` with `-ArgumentMode Append` or `Replace`. Waits for all child processes, checks that the entry is gone, and returns 0, 1641, 3010 or a documented error code. `-ListOnly`, `-WhatIf` and `-All`.
+
 ## [1.0.22] - 2026-12-08
 
 ### Added
