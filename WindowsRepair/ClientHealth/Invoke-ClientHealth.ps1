@@ -224,6 +224,14 @@ begin {
     $ErrorActionPreference = 'Stop'
     Import-Module -Name (Join-Path -Path $PSScriptRoot -ChildPath 'ClientHealth.psm1') -Force -Verbose:$false
     $listPipelineName = New-Object -TypeName 'System.Collections.Generic.List[string]'
+
+    # powershell.exe -File passes "-Check A,B" as one text, so the lists are split here.
+    foreach ($strParameter in @('Check', 'RepairCheck', 'ComputerName')) {
+        if ($PSBoundParameters.ContainsKey($strParameter)) {
+            $arrSplit = [string[]]@($PSBoundParameters[$strParameter] | ForEach-Object -Process { $_ -split ',' } | ForEach-Object -Process { $_.Trim() } | Where-Object -FilterScript { $_ })
+            Set-Variable -Name $strParameter -Value $arrSplit
+        }
+    }
 }
 
 process {
