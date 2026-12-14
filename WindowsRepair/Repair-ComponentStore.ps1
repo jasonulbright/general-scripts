@@ -564,7 +564,9 @@ end {
             $objResult.Status = 'Failed'
             $objResult.ExitCode = 2
             $objResult.Message = ('DISM /RestoreHealth failed with code 0x{0:X8}.' -f $objDismRun.ExitCode)
-            if ($objDismRun.ExitCode -eq -2146498529) {
+            if ($objDismRun.ExitCode -eq -2146498283) {
+                $objResult.Message += ' No repair source was found (0x800F0915), for example on a WSUS client. Use -Source with an image of the same build.'
+            } elseif ($objDismRun.ExitCode -eq -2146498529) {
                 $objResult.Message += ' The source files were not found (0x800F081F). Use -Source with an image of the same build.'
             }
             Write-RepairLog -Level 'Error' -Message $objResult.Message
