@@ -119,6 +119,18 @@ function Get-ClientHealthExitCode {
     return 2
 }
 
+function Get-ClientHealthValue {
+    # Reads a property that may be missing (strict mode throws on a missing property).
+    param(
+        [object]$InputObject,
+        [string]$Name
+    )
+    if (($null -ne $InputObject) -and ($null -ne $InputObject.PSObject.Properties[$Name])) {
+        return $InputObject.$Name
+    }
+    return $null
+}
+
 function Test-ClientHealthLocalName {
     # True when the name is this computer (short name, FQDN, localhost or a dot).
     param([string]$Name)
@@ -444,6 +456,25 @@ function Get-ClientHealthAdPrefix {
     return ('LDAP://{0}/' -f $Server.Trim())
 }
 
+function Get-ClientHealthAdDomainRoot {
+    # Returns LDAP://[server/]<default naming context> from RootDSE.
+    param(
+        [string]$Server,
+        [System.Management.Automation.PSCredential]$Credential
+    )
+    $strPrefix = Get-ClientHealthAdPrefix -Server $Server
+    $objRootDse = Get-ClientHealthAdRoot -Path ($strPrefix + 'RootDSE') -Credential $Credential
+    try {
+        $strDn = [string]$objRootDse.Properties['defaultNamingContext'].Value
+    } finally {
+        $objRootDse.Dispose()
+    }
+    if ([string]::IsNullOrEmpty($strDn)) {
+        throw 'The domain could not be read from RootDSE. Give -Server.'
+    }
+    return ($strPrefix + $strDn)
+}
+
 function Find-ClientHealthAdsi {
     # Runs one LDAP search with ADSI and returns the result objects.
     param(
@@ -548,7 +579,8 @@ function Get-ClientHealthAdComputer {
                 $strValue = ConvertTo-LdapFilterValue -Value $Group
                 $strFilter = ('(&(objectCategory=group)(|(sAMAccountName={0})(cn={0})(name={0})))' -f $strValue)
             }
-            $arrGroup = @(Find-ClientHealthAdsi -SearchRoot $strPrefix.TrimEnd('/') -Filter $strFilter -Property @('distinguishedName') -Credential $Credential)
+            $strDomainRoot = Get-ClientHealthAdDomainRoot -Server $Server -Credential $Credential
+            $arrGroup = @(Find-ClientHealthAdsi -SearchRoot $strDomainRoot -Filter $strFilter -Property @('distinguishedName') -Credential $Credential)
             if ($arrGroup.Count -eq 0) {
                 throw ('The AD group "{0}" was not found.' -f $Group)
             }
@@ -600,9 +632,10 @@ function Get-ClientHealthAdComputer {
         }
     } else {
         $strPrefix = Get-ClientHealthAdPrefix -Server $Server
-        $strRoot = $strPrefix.TrimEnd('/')
         if (-not [string]::IsNullOrEmpty($strSearchRoot)) {
             $strRoot = $strPrefix + $strSearchRoot
+        } else {
+            $strRoot = Get-ClientHealthAdDomainRoot -Server $Server -Credential $Credential
         }
         foreach ($objResult in @(Find-ClientHealthAdsi -SearchRoot $strRoot -Filter $strFilter -Scope $strScope -Property @('name', 'dNSHostName') -Credential $Credential)) {
             $strDns = [string](Get-ClientHealthAdsiValue -Result $objResult -Name 'dNSHostName')
@@ -1059,14 +1092,11 @@ function Invoke-ClientHealthCheckRun {
                 continue
             }
             $intCode = [int]$objRow.ExitCode
-            $strScriptStatus = [string]$objRow.Status
+            $strScriptStatus = [string](Get-ClientHealthValue -InputObject $objRow -Name 'Status')
             $strStatus = ConvertTo-ClientHealthStatus -ExitCode $intCode -Mode $Mode -ScriptStatus $strScriptStatus -DetectsProblems $Check.DetectsProblems
-            $strLog = ''
-            if ($null -ne $objRow.PSObject.Properties['LogPath']) {
-                $strLog = [string]$objRow.LogPath
-            }
+            $strLog = [string](Get-ClientHealthValue -InputObject $objRow -Name 'LogPath')
             New-ClientHealthResult -ComputerName $strName -Check $Check -Mode $Mode -Status $strStatus -ExitCode $intCode `
-                -Finding ([string]$objRow.Message) -ScriptStatus $strScriptStatus -LogPath $strLog -Detail $objRow -Local $boolLocal
+                -Finding ([string](Get-ClientHealthValue -InputObject $objRow -Name 'Message')) -ScriptStatus $strScriptStatus -LogPath $strLog -Detail $objRow -Local $boolLocal
         }
         return
     }
@@ -1117,7 +1147,7 @@ function Invoke-ClientHealthCheckRun {
         }
     }
     foreach ($strName in $arrTarget) {
-        $objAnswer = $listAnswer | Where-Object -FilterScript { [string]$_.PSComputerName -eq $strName } | Select-Object -Last 1
+        $objAnswer = $listAnswer | Where-Object -FilterScript { [string](Get-ClientHealthValue -InputObject $_ -Name 'PSComputerName') -eq $strName } | Select-Object -Last 1
         if ($null -eq $objAnswer) {
             $strMessage = 'The check returned no result.'
             if ($hashError.ContainsKey($strName.ToLowerInvariant())) {
@@ -1126,15 +1156,15 @@ function Invoke-ClientHealthCheckRun {
             New-ClientHealthResult -ComputerName $strName -Check $Check -Mode $Mode -Status 'Error' -ExitCode 2 -Finding $strMessage -Local $boolLocal
             continue
         }
-        $strStatus = [string]$objAnswer.Status
-        if (-not $script:ExitCodeFromStatus.ContainsKey($strStatus)) {
+        $strStatus = [string](Get-ClientHealthValue -InputObject $objAnswer -Name 'Status')
+        if ([string]::IsNullOrEmpty($strStatus) -or -not $script:ExitCodeFromStatus.ContainsKey($strStatus)) {
             $strStatus = 'Error'
         }
         if (($Mode -eq 'Check') -and ($strStatus -eq 'Issue') -and -not $Check.DetectsProblems) {
             $strStatus = 'Available'
         }
         New-ClientHealthResult -ComputerName $strName -Check $Check -Mode $Mode -Status $strStatus -ExitCode $script:ExitCodeFromStatus[$strStatus] `
-            -Finding ([string]$objAnswer.Message) -ScriptStatus ([string]$objAnswer.Status) -Detail $objAnswer -Local $boolLocal
+            -Finding ([string](Get-ClientHealthValue -InputObject $objAnswer -Name 'Message')) -ScriptStatus ([string](Get-ClientHealthValue -InputObject $objAnswer -Name 'Status')) -Detail $objAnswer -Local $boolLocal
     }
 }
 

@@ -214,6 +214,7 @@ Describe 'Resolve-ClientHealthTarget' {
     }
     It 'Builds the in-chain group filter for the ADSI search' {
         Mock -ModuleName 'ClientHealth' -CommandName 'Get-Module' -MockWith { $null }
+        Mock -ModuleName 'ClientHealth' -CommandName 'Get-ClientHealthAdDomainRoot' -MockWith { 'LDAP://DC=contoso,DC=com' }
         Mock -ModuleName 'ClientHealth' -CommandName 'Find-ClientHealthAdsi' -ParameterFilter { $Filter -like '*objectCategory=group*' } -MockWith {
             [pscustomobject]@{ Properties = @{ distinguishedname = @('CN=Pilot,OU=Groups,DC=contoso,DC=com') } }
         }
@@ -228,7 +229,7 @@ Describe 'Resolve-ClientHealthTarget' {
         $arrOut = @(Get-ClientHealthAdComputer -Group 'Pilot' -Method 'Adsi')
         $arrOut | Should -Be @('client01.contoso.com')
         Should -Invoke -ModuleName 'ClientHealth' -CommandName 'Find-ClientHealthAdsi' -Times 1 -ParameterFilter {
-            ($Filter -like '*memberOf:1.2.840.113556.1.4.1941:=CN=Pilot,OU=Groups,DC=contoso,DC=com*') -and ($Filter -like '*primaryGroupID=1234*') -and ($Filter -like '*userAccountControl:1.2.840.113556.1.4.803:=2*')
+            ($SearchRoot -eq 'LDAP://DC=contoso,DC=com') -and ($Filter -like '*memberOf:1.2.840.113556.1.4.1941:=CN=Pilot,OU=Groups,DC=contoso,DC=com*') -and ($Filter -like '*primaryGroupID=1234*') -and ($Filter -like '*userAccountControl:1.2.840.113556.1.4.803:=2*')
         }
     }
     It 'Searches an OU with the scope that it gets' {
