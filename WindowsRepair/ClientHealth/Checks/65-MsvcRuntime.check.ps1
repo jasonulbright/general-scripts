@@ -78,7 +78,8 @@
                 $strState = ''
                 $strMsiVersion = ''
                 $strCached = ''
-                if (($objKey.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$') -and ($null -ne $objInstaller)) {
+                # A bundle key is a GUID too, but it is not a Windows Installer product.
+                if (($strKind -ne 'Bundle') -and ($objKey.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$') -and ($null -ne $objInstaller)) {
                     try {
                         $intState = [int]$objInstaller.ProductState($objKey.PSChildName)
                         $strState = [string]$intState

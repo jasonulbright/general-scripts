@@ -269,7 +269,7 @@ Describe 'Reports and exit codes' {
         $strHtml = Get-Content -LiteralPath ($arrFile | Where-Object { $_ -like '*.html' }) -Raw
         $strHtml | Should -Not -Match '<script>'
         $strHtml | Should -Match '&lt;script&gt;'
-        (Import-Csv -LiteralPath ($arrFile | Where-Object { $_ -like '*.csv' })).ComputerName | Should -Be 'PC<1>'
+        (Import-Csv -LiteralPath ($arrFile | Where-Object { $_ -like '*.csv' -and $_ -notlike '*-matrix.csv' })).ComputerName | Should -Be 'PC<1>'
     }
     It 'Writes the report in a -WhatIf scope' {
         $WhatIfPreference = $true
