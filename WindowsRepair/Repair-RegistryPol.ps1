@@ -569,8 +569,6 @@ end {
             $listAfter.Add(('{0}: {1}' -f $strScope, $objAfter.Reason))
             if (-not $objAfter.Valid) {
                 $listProblem.Add(('The new {0} Registry.pol is corrupt too.' -f $strScope))
-            } elseif (($strScope -eq 'Machine') -and (-not $objAfter.Exists)) {
-                $listProblem.Add('gpupdate did not write the Machine Registry.pol.')
             }
         }
         if ($listProblem.Count -gt 0) {
@@ -600,7 +598,10 @@ end {
             }
         }
         $objResult.Status = 'Repaired'
-        $objResult.Message = 'Registry.pol was rebuilt. ' + ($listAfter -join ' ')
+        $objResult.Message = 'The corrupt Registry.pol was removed and Group Policy was applied again. ' + ($listAfter -join ' ')
+        # gpupdate does not write a file that holds local policy only. On a ConfigMgr client the
+        # next software update scan writes the Windows Update policy again.
+        $objResult.Message += (' Local policy settings come back only from their source; the old file is in {0}.' -f ($listBackup -join ', '))
         if ($strTarget -eq 'user') {
             $objResult.Message += ' The user file is written again at the next user policy refresh.'
         }
