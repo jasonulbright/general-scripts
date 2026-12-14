@@ -977,6 +977,48 @@ function Get-NormalizedFolder {
 
 
 #region Windows Installer automation
+function Get-KitFileHash {
+    # .SYNOPSIS
+    # Returns the SHA-256 hash of a file as upper case hex.
+    #
+    # .DESCRIPTION
+    # Get-FileHash in Windows PowerShell 5.1 returns nothing under -WhatIf, so
+    # the hash is computed with .NET.
+    #
+    # .PARAMETER Path
+    # The full path of the file.
+    #
+    # .EXAMPLE
+    # Get-KitFileHash -Path 'D:\Kit\source\a.msi'
+    #
+    # .INPUTS
+    # None.
+    #
+    # .OUTPUTS
+    # [System.String] The hash.
+    #
+    # .NOTES
+    # This function is private to this script; its contract is internal.
+    # Version: 1.0.20261214.0
+    [CmdletBinding()]
+    [OutputType([string])]
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    $objSha = [System.Security.Cryptography.SHA256]::Create()
+    $objStream = $null
+    try {
+        $objStream = [System.IO.File]::OpenRead($Path)
+        return ([System.BitConverter]::ToString($objSha.ComputeHash($objStream)) -replace '-', '')
+    } finally {
+        if ($null -ne $objStream) { $objStream.Dispose() }
+        $objSha.Dispose()
+    }
+}
+
+
 function Invoke-ComMember {
     # .SYNOPSIS
     # Calls a method or reads a property of a COM object by late binding.
@@ -2272,7 +2314,7 @@ function Copy-KitFile {
     [System.IO.File]::Copy($SourcePath, $strTarget, $true)
     return [pscustomobject]@{
         RelativePath = $RelativePath
-        Sha256 = (Get-FileHash -LiteralPath $strTarget -Algorithm SHA256).Hash
+        Sha256 = (Get-KitFileHash -Path $strTarget)
     }
 }
 
@@ -3319,7 +3361,7 @@ function Add-KitSourceListEntry {
     # .DESCRIPTION
     # Uses the Product object or the Patch object of the Windows Installer
     # automation interface in the machine context:
-    # Installer.Product(ProductCode, Null, 4) or
+    # Installer.Product(ProductCode, '', 4) or
     # Installer.Patch(PatchCode, ProductCode, '', 4). Calls
     # SourceListAddSource with the network type and index 1, then sets
     # SourceListInfo('LastUsedSource') to 'n;' and the folder, because the
@@ -3383,14 +3425,9 @@ function Add-KitSourceListEntry {
     try {
         $objInstaller = New-Object -ComObject 'WindowsInstaller.Installer'
         if ([string]::IsNullOrEmpty($PatchCode)) {
-            try {
-                $objItem = Invoke-ComMember -ComObject $objInstaller -Name 'Product' -MemberType 'GetProperty' -ArgumentList @($ProductCode, $null, $script:intContextMachine)
-            } catch {
-                # An empty argument did not act as a null user SID. Send a
-                # null variant.
-                Write-Debug -Message ('Add-KitSourceListEntry: {0}' -f $_.Exception.Message)
-                $objItem = Invoke-ComMember -ComObject $objInstaller -Name 'Product' -MemberType 'GetProperty' -ArgumentList @($ProductCode, [System.DBNull]::Value, $script:intContextMachine)
-            }
+            # An empty user SID names the machine context. A null or DBNull argument
+            # fails with a type mismatch.
+            $objItem = Invoke-ComMember -ComObject $objInstaller -Name 'Product' -MemberType 'GetProperty' -ArgumentList @($ProductCode, '', $script:intContextMachine)
         } else {
             $objItem = Invoke-ComMember -ComObject $objInstaller -Name 'Patch' -MemberType 'GetProperty' -ArgumentList @($PatchCode, $ProductCode, '', $script:intContextMachine)
         }
@@ -3568,7 +3605,7 @@ function Invoke-MsiRepairKitAction {
         $strFile = Join-Path -Path $strKitRoot -ChildPath ([string]$objFile.RelativePath)
         if (-not (Test-Path -LiteralPath $strFile -PathType Leaf)) {
             $listProblem.Add(('The kit file {0} is missing.' -f $objFile.RelativePath))
-        } elseif ((Get-FileHash -LiteralPath $strFile -Algorithm SHA256).Hash -ne [string]$objFile.Sha256) {
+        } elseif ((Get-KitFileHash -Path $strFile) -ne [string]$objFile.Sha256) {
             $listProblem.Add(('The kit file {0} is changed (hash mismatch).' -f $objFile.RelativePath))
         }
     }
