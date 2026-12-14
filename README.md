@@ -8,6 +8,7 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 
 | Entry | Purpose |
 |---|---|
+| [AppUpdates/](AppUpdates/) | Scripts that update an installed application silently when the installer is newer. |
 | [CodeQuality/](CodeQuality/) | Tools that check and repair PowerShell and WPF source code. |
 | [DotNet/](DotNet/) | Tools for .NET assemblies. |
 | [Drivers/](Drivers/) | Tools for the Windows driver store. |
@@ -25,6 +26,12 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 | [LICENSE](LICENSE) | MIT license. |
 | [.coderabbit.yaml](.coderabbit.yaml) | Settings for the CodeRabbit pull request review. |
 | [.github/](.github/) | `FUNDING.yml` (the GitHub Sponsors button). It has no `README.md` on purpose: GitHub would show that file in place of this one. |
+
+## AppUpdates
+
+| Script | Description |
+|---|---|
+| [Update-AdobeCreativeCloud/](AppUpdates/Update-AdobeCreativeCloud/) | Silently updates the Adobe Creative Cloud desktop app when the installer (standalone `Set-up.exe`, Admin Console package `setup.exe` or `.msi`) is newer than the installed copy. Waits for other installs, stops the desktop app processes, runs `--silent`, verifies the version afterward. Exit codes 0, 3010, 1 to 6. |
 
 ## Filesystem
 
