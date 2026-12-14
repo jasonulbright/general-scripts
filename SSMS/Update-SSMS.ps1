@@ -714,6 +714,16 @@ try {
         if (-not $PSCmdlet.ShouldProcess($objInstance.InstallationPath, ('"{0}" {1}' -f $objInstaller.BootstrapperPath, $strArguments))) {
             continue
         }
+        if ($Force) {
+            # The installer --force option leaves SSMS of another session running and then
+            # only replaces its files at the next restart, so the processes are stopped here.
+            $strPrefix = $objInstance.InstallationPath.TrimEnd('\') + '\'
+            foreach ($objRunning in @(Get-Process -ErrorAction SilentlyContinue | Where-Object -FilterScript { $_.Path -and $_.Path.StartsWith($strPrefix, [System.StringComparison]::OrdinalIgnoreCase) })) {
+                Write-UpdateLog -Message ('Stopping {0} (process id {1}).' -f $objRunning.ProcessName, $objRunning.Id)
+                Stop-Process -Id $objRunning.Id -Force -ErrorAction SilentlyContinue
+            }
+        }
+
         $intUpdateCode = Invoke-InstallerProcess -FilePath $objInstaller.BootstrapperPath -ArgumentList $strArguments
 
         if (($intUpdateCode -eq 3010) -or ($intUpdateCode -eq 1641)) {
