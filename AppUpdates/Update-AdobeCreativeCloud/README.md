@@ -55,7 +55,7 @@ The desktop app updates in place. No older desktop app version stays installed, 
 
 ## The web installer
 
-`Creative_Cloud_Set-Up.exe` from adobe.com did not install silently in a test as SYSTEM (2026-12-14, version 2.14.0.111). With `--silent` it showed no window and installed nothing, and the script returned 5 at the time limit. Silent deployment needs a package from the Adobe Admin Console. Such a package was not tested.
+`Creative_Cloud_Set-Up.exe` from adobe.com did not install silently in a test as SYSTEM (2026-12-14, version 2.14.0.111). With `--silent` it installed nothing: it opened a WebView2 window on the signed-in user's desktop, with its data folder in the SYSTEM temp folder, which that user cannot write to. The user got the message "Microsoft Edge can't read and write to its data directory", and the script returned 5 at the time limit. Silent deployment needs a package from the Adobe Admin Console. Such a package was not tested.
 
 ## Exit codes
 
