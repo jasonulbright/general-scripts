@@ -9,6 +9,7 @@
     Check (always):
         - 'nltest /sc_query:<domain>' gives the domain controller and the status.
         - Test-ComputerSecureChannel, where it exists (Windows PowerShell 5.1).
+        - nltest /sc_verify, which also finds a computer account password that AD no longer accepts.
 
     Repair (only with -Repair), in this order:
         1. 'nltest /sc_reset:<domain>' (or <domain>\<DC> with -Server). This finds a new
@@ -372,6 +373,24 @@ end {
         }
 
         $strNltest = Join-Path -Path $env:windir -ChildPath 'System32\nltest.exe'
+
+        # sc_query and Test-ComputerSecureChannel can report a good channel after the computer
+        # account password was reset in AD. sc_verify reports that mismatch.
+        function Test-TrustVerify {
+            param ([string]$Domain, [object]$Query)
+            $objVerify = Invoke-RepairNative -FilePath $strNltest -ArgumentList @(('/sc_verify:' + $Domain))
+            foreach ($strLine in $objVerify.Output) {
+                if ($strLine -match 'Trust Verification Status\s*=\s*(\d+)\s+0x[0-9a-fA-F]+\s+(\S+)') {
+                    Write-RepairLog -Message ('sc_verify: status {0} {1}' -f $Matches[1], $Matches[2])
+                    if ([int]$Matches[1] -eq 0) { return $true }
+                    $Query.Status = [int]$Matches[1]
+                    $Query.StatusName = $Matches[2]
+                    return $false
+                }
+            }
+            # No status line (for example no administrator rights): keep the result of the other checks.
+            return $true
+        }
         $objResult = [pscustomobject][ordered]@{
             ComputerName = $env:COMPUTERNAME
             Status = ''
@@ -410,6 +429,9 @@ end {
             }
         }
         if ($boolHealthy) {
+            $boolHealthy = Test-TrustVerify -Domain $strDomain -Query $objQuery
+        }
+        if ($boolHealthy) {
             $objResult.Status = 'Healthy'
             $objResult.DomainControllerAfter = $objQuery.DomainController
             $objResult.Message = ('The secure channel to {0} works (DC {1}).' -f $strDomain, $objQuery.DomainController)
@@ -444,7 +466,7 @@ end {
         Write-RepairLog -Message ('sc_reset:{0} exit code {1}: {2}' -f $strResetTarget, $objReset.ExitCode, ($objReset.Output -join ' '))
         $objRun = Invoke-RepairNative -FilePath $strNltest -ArgumentList @(('/sc_query:' + $strDomain))
         $objQuery = ConvertFrom-NltestScQuery -Line $objRun.Output
-        $boolHealthy = $objQuery.Healthy
+        $boolHealthy = $objQuery.Healthy -and (Test-TrustVerify -Domain $strDomain -Query $objQuery)
         $strStep = 'nltest /sc_reset'
 
         if ((-not $boolHealthy) -and ($null -ne $Settings.DomainCredential)) {
@@ -466,6 +488,9 @@ end {
                 }
                 $objRun = Invoke-RepairNative -FilePath $strNltest -ArgumentList @(('/sc_query:' + $strDomain))
                 $objQuery = ConvertFrom-NltestScQuery -Line $objRun.Output
+                if ($boolHealthy) {
+                    $boolHealthy = Test-TrustVerify -Domain $strDomain -Query $objQuery
+                }
             } else {
                 Write-RepairLog -Level 'Warning' -Message 'Test-ComputerSecureChannel is not in this PowerShell. Run the script in Windows PowerShell 5.1.'
             }
