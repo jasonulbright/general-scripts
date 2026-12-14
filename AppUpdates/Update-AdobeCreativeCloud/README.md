@@ -53,6 +53,10 @@ Adobe documents no machine registry value and no machine file that sets the app 
 
 The desktop app updates in place. No older desktop app version stays installed, so there is no "remove old components" step for the desktop app itself. Adobe Remote Update Manager does not update the desktop app (Adobe community manager answer, 2021). It updates the Creative Cloud applications.
 
+## The web installer
+
+`Creative_Cloud_Set-Up.exe` from adobe.com did not install silently in a test as SYSTEM (2026-12-14, version 2.14.0.111). With `--silent` it showed no window and installed nothing, and the script returned 5 at the time limit. Silent deployment needs a package from the Adobe Admin Console. Such a package was not tested.
+
 ## Exit codes
 
 | Code | Meaning |
