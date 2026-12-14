@@ -453,14 +453,18 @@ end {
             if ($strCheck -notmatch 'No component store corruption detected') {
                 $objResult.ExitCode = 1
             }
-            $objResult.Message = 'What if: run DISM /RestoreHealth'
-            if (-not [string]::IsNullOrEmpty($Settings.Source)) {
-                $objResult.Message += (' with source {0}' -f $Settings.Source)
+            if ($objResult.ExitCode -eq 0) {
+                $objResult.Message = ('CheckHealth: {0}' -f $strCheck)
+            } else {
+                $objResult.Message = 'What if: run DISM /RestoreHealth'
+                if (-not [string]::IsNullOrEmpty($Settings.Source)) {
+                    $objResult.Message += (' with source {0}' -f $Settings.Source)
+                }
+                if (-not $Settings.SkipSfc) {
+                    $objResult.Message += ', then sfc /scannow'
+                }
+                $objResult.Message += ('. CheckHealth: {0}' -f $strCheck)
             }
-            if (-not $Settings.SkipSfc) {
-                $objResult.Message += ', then sfc /scannow'
-            }
-            $objResult.Message += ('. CheckHealth: {0}' -f $strCheck)
             Write-RepairLog -Message $objResult.Message
             return $objResult
         }

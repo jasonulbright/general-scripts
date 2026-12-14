@@ -150,7 +150,7 @@
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
                     <DataGridTextColumn Header="Computer" Binding="{Binding Computer}" IsReadOnly="True" Width="150" />
-                    <DataGridTextColumn Header="Check" Binding="{Binding Check}" IsReadOnly="True" Width="170" />
+                    <DataGridTextColumn Header="Check" Binding="{Binding Check}" IsReadOnly="True" Width="230" />
                     <DataGridTextColumn Header="Status" Binding="{Binding Status}" IsReadOnly="True" Width="110" />
                     <DataGridTextColumn Header="Finding" Binding="{Binding Finding}" IsReadOnly="True" Width="2*">
                         <DataGridTextColumn.ElementStyle>
