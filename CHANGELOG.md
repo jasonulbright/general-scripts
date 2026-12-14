@@ -2,9 +2,11 @@
 
 All notable changes to General Scripts are documented in this file.
 
-## [Unreleased]
+## [1.0.23] - 2026-12-14
 
 ### Added
+- **WindowsInstaller/MsiRepairKit/** -- captures a known-good MSI application (Windows Installer registry data and the full source packages, including Burn bundles and multi-MSI suites) into a repair folder with `Repair-Install.ps1` and `Repair-Remove.ps1`. The repair scripts check the version and patch level, back up and restore the registry data, set the kit as the source and run `msiexec /fvomus` (then `/x` for remove).
+- **AppUpdates/Update-AdobeCreativeCloud/** -- silently updates the Adobe Creative Cloud desktop app when the installer is newer than the installed copy. An `.exe` installer needs `-TargetVersion`; an `.msi` installer carries its own version. Returns 0, 3010 or 1 to 6.
 - **WindowsRepair/** -- nine check and repair scripts for Windows clients and servers. Each runs on this computer (ConfigMgr script, package program, task sequence step under SYSTEM) or on remote computers with `-ComputerName` (short name, NetBIOS name, FQDN, IP; WinRM). One result object for each computer, a CMTrace log on each target, `-WhatIf` on every change, and common exit codes (0, 1, 2, 3, 4, 3010).
   - **Get-PendingRebootStatus.ps1** -- read-only pending restart report with the reasons.
   - **Repair-RegistryPol.ps1** -- full `Registry.pol` parse; backup and rebuild of a corrupt file.
