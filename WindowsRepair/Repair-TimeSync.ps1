@@ -551,14 +551,18 @@ end {
         Start-Sleep -Seconds 3
         $objRun = Invoke-RepairNative -FilePath $strW32tm -ArgumentList @('/resync', '/rediscover')
         Write-RepairLog -Message ('w32tm /resync /rediscover exit code {0}: {1}' -f $objRun.ExitCode, ($objRun.Output -join ' '))
-        Start-Sleep -Seconds 5
-
-        $strAfter = Get-TimeSource
-        $strReferenceAfter = ($strAfter -replace ',0x[0-9a-fA-F]+$', '').Trim()
-        if ([string]::IsNullOrEmpty($strReferenceAfter) -or ($strAfter -match 'Local CMOS Clock|Free-running System Clock|VM IC Time|error')) {
-            $strReferenceAfter = $strReference
+        # The service corrects the clock some seconds after the resync; a virtual machine
+        # that takes its time from the host can need 20 seconds. Check for up to 60 seconds.
+        for ($intTry = 0; $intTry -lt 12; $intTry++) {
+            Start-Sleep -Seconds 5
+            $strAfter = Get-TimeSource
+            $strReferenceAfter = ($strAfter -replace ',0x[0-9a-fA-F]+$', '').Trim()
+            if ([string]::IsNullOrEmpty($strReferenceAfter) -or ($strAfter -match 'Local CMOS Clock|Free-running System Clock|VM IC Time|error')) {
+                $strReferenceAfter = $strReference
+            }
+            $dblAfter = Get-TimeOffset -Reference $strReferenceAfter
+            if (($null -ne $dblAfter) -and ([math]::Abs($dblAfter) -le $Settings.MaxOffsetSeconds)) { break }
         }
-        $dblAfter = Get-TimeOffset -Reference $strReferenceAfter
         $objResult.SourceAfter = $strAfter
         $objResult.OffsetAfter = $dblAfter
         Write-RepairLog -Message ('After the repair: source {0}, difference to {1}: {2} s' -f $strAfter, $strReferenceAfter, $dblAfter)
