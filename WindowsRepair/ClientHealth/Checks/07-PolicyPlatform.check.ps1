@@ -7,6 +7,7 @@
 @{
     Id = 'PolicyPlatform'
     Name = 'Microsoft Policy Platform'
+    ColumnTitle = 'MPP'
     Description = 'Checks the Policy Platform that ConfigMgr compliance settings use: product registration and version, cached installer package, install folder, services, and the root\Microsoft\PolicyPlatform WMI namespace and its classes.'
     Kind = 'ScriptBlock'
     Default = $true

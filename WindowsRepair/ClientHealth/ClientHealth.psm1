@@ -349,6 +349,8 @@ function Get-ClientHealthCheck {
                 PSTypeName = 'ClientHealth.Check'
                 Id = [string]$hashDef['Id']
                 Name = [string]$hashDef['Name']
+                # The short heading of the column in the window.
+                ColumnTitle = $(if ($hashDef['ColumnTitle']) { [string]$hashDef['ColumnTitle'] } else { [string]$hashDef['Name'] })
                 Description = [string]$hashDef['Description']
                 Kind = $strKind
                 Default = $boolDefault

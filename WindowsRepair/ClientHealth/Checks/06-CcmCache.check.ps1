@@ -7,6 +7,7 @@
 @{
     Id = 'CcmCache'
     Name = 'ConfigMgr client cache'
+    ColumnTitle = 'CCMCache'
     Description = 'Counts the items in the ConfigMgr client cache (ccmcache) and their size, and finds a cache that is too full or holds too much content that can be removed.'
     Kind = 'ScriptBlock'
     Default = $true

@@ -95,6 +95,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Invoke-ClientHealth.ps
 
 ## Add a check (drop-in)
 
+A definition can set `ColumnTitle`, the short heading of its column in the window. Without it, the window shows `Name`.
+
 The tool reads the Checks folder each time it starts and each time you click **Reload folder** in the window. Files are taken in name order, so a number prefix sets the column order. A file that does not load gives a warning and is skipped; two files with the same Id give a warning and the second is skipped. `*.Tests.ps1` files are skipped.
 
 ### 1. A script, as it is

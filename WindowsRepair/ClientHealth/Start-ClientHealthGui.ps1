@@ -146,8 +146,8 @@ function New-UiStatusColumn {
     $objTitle = New-Object -TypeName 'System.Windows.Controls.TextBlock'
     $objTitle.Text = $Header
     $objTitle.TextWrapping = 'Wrap'
+    $objTitle.MaxWidth = 90
     $objColumn.Header = $objTitle
-    $objColumn.Width = 92
     $objColumn.Binding = New-Object -TypeName 'System.Windows.Data.Binding' -ArgumentList @(('[C{0}]' -f $Index))
     $objColumn.CellStyle = [Windows.Markup.XamlReader]::Parse($strStyle)
     $objColumn.SortMemberPath = ('C{0}' -f $Index)
@@ -218,7 +218,7 @@ function Update-UiMatrix {
         $strHeader = $arrCheckId[$i]
         $objCheck = $script:arrAllCheck | Where-Object -FilterScript { $_.Id -eq $arrCheckId[$i] } | Select-Object -First 1
         if ($null -ne $objCheck) {
-            $strHeader = $objCheck.Name
+            $strHeader = $objCheck.ColumnTitle
         }
         $hashUi['GridMatrix'].Columns.Add((New-UiStatusColumn -Index $i -Header $strHeader))
     }

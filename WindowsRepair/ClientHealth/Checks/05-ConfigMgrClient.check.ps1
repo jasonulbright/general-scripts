@@ -5,6 +5,7 @@
 @{
     Id = 'ConfigMgrClient'
     Name = 'ConfigMgr client service'
+    ColumnTitle = 'CM Client Svc'
     Description = 'Checks that the ConfigMgr client (CcmExec) is installed, set to start automatically and running.'
     Kind = 'ScriptBlock'
     Default = $true
