@@ -16,11 +16,16 @@ RUM must be on the computer. It comes from the Adobe Admin Console, as a tool do
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Update-AdobeApps.ps1
 ```
 
-RUM writes `RemoteUpdateManager.log` in the temp folder of the account that runs it.
-
 The script was not tested with a real RUM and Adobe applications.
 
-## Sources
+## Vendor documentation
 
-- [Adobe Remote Update Manager overview](https://helpx.adobe.com/enterprise/using/using-remote-update-manager.html)
-- [RUM syntax and log reference](https://helpx.adobe.com/business/enterprise/deploy-apps-updates/adobe-remote-update-manager/rum-syntax-log-reference.html)
+The script passes no switches to RUM.
+
+| What the script relies on | Adobe documentation |
+|---|---|
+| With no `--action`, RUM downloads and installs the applicable updates. | [RUM command reference](https://helpx.adobe.com/business/enterprise/deploy-apps-updates/adobe-remote-update-manager/rum-syntax-log-reference.html), [RUM overview](https://helpx.adobe.com/enterprise/using/using-remote-update-manager.html) |
+| RUM is at `C:\Program Files (x86)\Common Files\Adobe\OOBE_Enterprise\RemoteUpdateManager` when a package with RUM enabled is deployed. It is also a download under **Packages > Tools** in the Admin Console. | [RUM overview](https://helpx.adobe.com/enterprise/using/using-remote-update-manager.html) |
+| RUM needs administrator rights, and the applications to update must be closed. | [RUM overview](https://helpx.adobe.com/enterprise/using/using-remote-update-manager.html) |
+| Exit code 0: updated or already current. 1: generic error. 2: one or more updates did not install. | [RUM command reference](https://helpx.adobe.com/business/enterprise/deploy-apps-updates/adobe-remote-update-manager/rum-syntax-log-reference.html) |
+| RUM writes `RemoteUpdateManager.log` in `%temp%`. | [RUM command reference](https://helpx.adobe.com/business/enterprise/deploy-apps-updates/adobe-remote-update-manager/rum-syntax-log-reference.html) |
