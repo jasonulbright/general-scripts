@@ -16,8 +16,6 @@ RUM must be on the computer. It comes from the Adobe Admin Console, as a tool do
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Update-AdobeApps.ps1
 ```
 
-The script was not tested with a real RUM and Adobe applications.
-
 ## Vendor documentation
 
 The script passes no switches to RUM.
