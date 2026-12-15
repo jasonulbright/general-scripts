@@ -131,15 +131,49 @@ Describe 'Get-ClientHealthCheck' {
     }
     It 'Loads every definition in the real Checks folder' {
         $arrReal = @(Get-ClientHealthCheck -Id 'All' -WarningVariable arrWarn -WarningAction SilentlyContinue)
-        $arrReal.Count | Should -BeGreaterOrEqual 14
+        $arrReal.Count | Should -BeGreaterOrEqual 15
         @($arrWarn).Count | Should -Be 0
         @($arrReal | Where-Object { -not $_.Available }).Count | Should -Be 0
-        foreach ($strId in @('CcmCache', 'PolicyPlatform', 'MsvcRuntime')) {
+        foreach ($strId in @('CcmCache', 'PolicyPlatform', 'MsvcRuntime', 'DiskSpace')) {
             $arrReal.Id | Should -Contain $strId
         }
         (Get-ClientHealthCheck -Id 'CcmCache').CanRepair | Should -BeTrue
         (Get-ClientHealthCheck -Id 'PolicyPlatform').CanRepair | Should -BeTrue
         (Get-ClientHealthCheck -Id 'MsvcRuntime').CanRepair | Should -BeFalse
+        (Get-ClientHealthCheck -Id 'DiskSpace').CanRepair | Should -BeFalse
+    }
+}
+
+Describe 'DiskSpace check' {
+    BeforeAll {
+        $script:objDisk = Get-ClientHealthCheck -Id 'DiskSpace'
+    }
+    It 'Defaults to 40 GB or 20 percent on the Windows drive, report only' {
+        $script:objDisk.Settings.MinFreeGB | Should -Be 40
+        $script:objDisk.Settings.MinFreePercent | Should -Be 20
+        $script:objDisk.Settings.Drives | Should -Be 'System'
+        $script:objDisk.CanRepair | Should -BeFalse
+    }
+    It 'Passes when either limit is met' {
+        $objGB = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ MinFreeGB = 0.001; MinFreePercent = 101 } }
+        $objGB.Status | Should -Be 'Healthy'
+        $objPercent = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ MinFreeGB = 1000000; MinFreePercent = 0.001 } }
+        $objPercent.Status | Should -Be 'Healthy'
+    }
+    It 'Reports an issue when both limits are missed and names the drive' {
+        $objRow = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ MinFreeGB = 1000000; MinFreePercent = 101 } }
+        $objRow.Status | Should -Be 'Issue'
+        $objRow.Finding | Should -Match ([regex]::Escape($env:SystemDrive))
+        $objRow.CanRepair | Should -BeFalse
+    }
+    It 'Checks every fixed drive with Drives = All' {
+        $objRow = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ Drives = 'All'; MinFreeGB = 0.001 } }
+        $objRow.Status | Should -Be 'Healthy'
+        $objRow.Finding | Should -Match ([regex]::Escape($env:SystemDrive))
+    }
+    It 'Does not run when both limits are 0' {
+        $objRow = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ MinFreeGB = 0; MinFreePercent = 0 } }
+        $objRow.Status | Should -Be 'NotRun'
     }
 }
 

@@ -15,6 +15,7 @@ One file for each check of [ClientHealth](../). The tool reads this folder at ea
 | `60-ComponentStore.psd1` | Component Store |
 | `65-MsvcRuntime.check.ps1` | MSVC Runtimes |
 | `70-UnquotedPath.psd1` | Unquoted Paths |
+| `75-DiskSpace.check.ps1` | Disk Space |
 | `80-OrphanedInstaller.psd1` | Orphaned Installers |
 | `90-UserProfile.psd1` | Stale Profiles |
 | `95-WindowsUpdateReset.psd1` | WSUS Cache |
