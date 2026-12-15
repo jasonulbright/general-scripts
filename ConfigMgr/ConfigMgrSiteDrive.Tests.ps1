@@ -329,7 +329,7 @@ Describe 'The drive step' {
 
 Describe 'The scripts that open a site drive' {
     It 'finds all of them' {
-        @(Get-ChildItem -LiteralPath $script:Root -Filter '*.ps1' -File -Recurse | Where-Object { $_.Name -notlike '*.Tests.ps1' -and (Get-Content -LiteralPath $_.FullName -Raw) -match 'PSProvider CMSite' }).Count | Should -Be 34
+        @(Get-ChildItem -LiteralPath $script:Root -Filter '*.ps1' -File -Recurse | Where-Object { $_.Name -notlike '*.Tests.ps1' -and (Get-Content -LiteralPath $_.FullName -Raw) -match 'PSProvider CMSite' }).Count | Should -Be 36
     }
 
     It '<Name> has the same drive step and calls it with its server' -ForEach $script:Cases {
@@ -392,7 +392,7 @@ Describe 'The scripts that open a site drive' {
     }
 
     It 'names the application in the question of remove-appdeployments.ps1' {
-        $path = Join-Path $script:Root 'remove-appdeployments.ps1'
+        $path = Join-Path $script:Root 'Deployments\remove-appdeployments.ps1'
         (Get-Content -LiteralPath $path -Raw) | Should -Match 'Read-Host "Remove all .*\$ApplicationName.*\$SiteCode.*\$\{SMSProvider\}'
     }
 

@@ -11,6 +11,9 @@ All notable changes to General Scripts are documented in this file.
   - `AppUpdates/` -> `Software/Update/`, `SSMS/` -> `Software/Update/Update-SSMS/`, `Uninstall/` -> `Software/Uninstall/`, `WindowsInstaller/MsiRepairKit/` -> `Software/MsiRepair/`, `native-installers/` -> `Software/Metadata/`.
   - `CodeQuality/`, `DotNet/` -> `Dev/`. `ElevatedLauncher/`, `Filesystem/`, `HyperV/`, `Office/`, `Teams/` -> `Tools/`.
 
+### Fixed
+- **Applications/VersionUpgrade/** -- the confirmation to create a collection or a deployment now names the site server.
+
 ### Removed
 - The second copy of `Export-MECMCredential.ps1`. The copy in `ConfigMgr/OSD/` stays.
 

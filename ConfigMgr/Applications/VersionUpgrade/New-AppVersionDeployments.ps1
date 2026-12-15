@@ -294,7 +294,7 @@ try {
             if ($row.Outcome) { continue }
         }
 
-        if (-not $PSCmdlet.ShouldProcess("$appName -> $($row.CollectionName)", "Create $DeployPurpose install deployment")) { $row.Outcome = 'WhatIf'; continue }
+        if (-not $PSCmdlet.ShouldProcess("$appName -> $($row.CollectionName)", "Create $DeployPurpose install deployment on $SMSProvider")) { $row.Outcome = 'WhatIf'; continue }
 
         try {
             $splat = @{

@@ -283,7 +283,7 @@ try {
             if ($row.Outcome) { continue }
         }
 
-        if (-not $PSCmdlet.ShouldProcess($collName, "Create device collection limited to '$limitName'")) { $row.Outcome = 'WhatIf'; continue }
+        if (-not $PSCmdlet.ShouldProcess($collName, "Create device collection limited to '$limitName' on $SMSProvider")) { $row.Outcome = 'WhatIf'; continue }
 
         $newId = ''
         try {

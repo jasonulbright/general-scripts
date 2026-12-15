@@ -77,7 +77,7 @@ AfterAll {
 Describe 'The scripts that import the console module' {
     It 'finds all of them' {
         $root = $PSScriptRoot
-        @(Get-ChildItem -LiteralPath $root -Filter '*.ps1' -File -Recurse | Where-Object { $_.Name -notlike '*.Tests.ps1' -and (Get-Content -LiteralPath $_.FullName -Raw) -match 'Import-Module +(-Name +)?(\$(modulePath|strModulePath)|ConfigurationManager)' }).Count | Should -Be 34
+        @(Get-ChildItem -LiteralPath $root -Filter '*.ps1' -File -Recurse | Where-Object { $_.Name -notlike '*.Tests.ps1' -and (Get-Content -LiteralPath $_.FullName -Raw) -match 'Import-Module +(-Name +)?(\$(modulePath|strModulePath)|ConfigurationManager)' }).Count | Should -Be 36
     }
 
     It 'goes on in <Name> when the import reports a drive that exists already' -ForEach $script:Cases {
