@@ -1,8 +1,9 @@
 # Check definition of the ScriptBlock kind: free space on the local fixed drives.
-# A drive passes when it has at least MinFreeGB of free space OR at least MinFreePercent
-# of its size free. It fails only when both limits are missed: a large drive with 15 GB
-# free is low in percent but still has room, and a small drive with 25 percent free is
-# low in GB but still has room.
+# A drive passes when it has at least MinFreeGB of free space AND at least
+# MinFreePercent of its size free. It fails when either limit is missed.
+# 40 GB is the free space that a Windows feature update needs. The 20 percent limit is
+# added: a large drive with only 40 GB free wears out faster (the drive has little room
+# to spread writes) and reads and writes more slowly.
 # The check reads Win32_LogicalDisk (DriveType 3, fixed disks), the same class that
 # ConfigMgr\Client\client-check\client-check.ps1 reads for its disk table.
 # The check reports only. Which files to remove needs a judgment per computer.
@@ -10,13 +11,13 @@
     Id = 'DiskSpace'
     Name = 'Low disk space'
     ColumnTitle = 'Disk Space'
-    Description = 'Finds a local fixed drive with too little free space: less than 40 GB free and also less than 20 percent free.'
+    Description = 'Finds a local fixed drive with too little free space: less than 40 GB free or less than 20 percent free.'
     Kind = 'ScriptBlock'
     Default = $true
     DetectsProblems = $true
     # Change these with -CheckParameter @{ DiskSpace = @{ MinFreeGB = 20 } }.
-    # MinFreeGB: free space in GB that is enough on its own (0 = off).
-    # MinFreePercent: free space in percent of the drive size that is enough on its own (0 = off).
+    # MinFreeGB: free space in GB that a drive needs (0 = off).
+    # MinFreePercent: free space in percent of the drive size that a drive needs (0 = off).
     # Drives: 'System' checks the Windows drive only; 'All' checks every fixed drive.
     Settings = @{
         MinFreeGB = 40
@@ -37,7 +38,7 @@
         if (($dblMinGB -le 0) -and ($dblMinPercent -le 0)) {
             return [pscustomobject]@{
                 Status = 'NotRun'
-                Message = 'Both limits (MinFreeGB and MinFreePercent) are 0, so no drive can pass. Set at least one.'
+                Message = 'Both limits (MinFreeGB and MinFreePercent) are 0, so nothing is checked. Set at least one.'
                 CanRepair = $false
             }
         }
@@ -80,9 +81,9 @@
                 $dblFreePercent = [math]::Floor((([double]$objDisk.FreeSpace * 100) / [double]$objDisk.Size) * 10) / 10
             }
             # The verdict uses the unrounded values.
-            $boolEnoughGB = ($dblMinGB -gt 0) -and (([double]$objDisk.FreeSpace / 1GB) -ge $dblMinGB)
-            $boolEnoughPercent = ($dblMinPercent -gt 0) -and ($objDisk.Size -gt 0) -and ((([double]$objDisk.FreeSpace * 100) / [double]$objDisk.Size) -ge $dblMinPercent)
-            $boolLow = -not ($boolEnoughGB -or $boolEnoughPercent)
+            $boolLowGB = ($dblMinGB -gt 0) -and (([double]$objDisk.FreeSpace / 1GB) -lt $dblMinGB)
+            $boolLowPercent = ($dblMinPercent -gt 0) -and (($objDisk.Size -le 0) -or ((([double]$objDisk.FreeSpace * 100) / [double]$objDisk.Size) -lt $dblMinPercent))
+            $boolLow = $boolLowGB -or $boolLowPercent
             $listDrive.Add([pscustomobject]@{
                     Drive = [string]$objDisk.DeviceID
                     SizeGB = $dblSizeGB
@@ -102,7 +103,7 @@
                 CanRepair = $false
             }
         }
-        $strLimit = ('limit: {0} GB or {1}%' -f $dblMinGB, $dblMinPercent)
+        $strLimit = ('limit: at least {0} GB and {1}%' -f $dblMinGB, $dblMinPercent)
         $arrText = @($listDrive | ForEach-Object -Process { '{0} {1} GB free ({2}%)' -f $_.Drive, $_.FreeGB, $_.FreePercent })
         $strStatus = 'Healthy'
         $strMessage = ('{0}; {1}.' -f ($arrText -join '; '), $strLimit)

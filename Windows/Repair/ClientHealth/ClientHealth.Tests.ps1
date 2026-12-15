@@ -154,11 +154,25 @@ Describe 'DiskSpace check' {
         $script:objDisk.Settings.Drives | Should -Be 'System'
         $script:objDisk.CanRepair | Should -BeFalse
     }
-    It 'Passes when either limit is met' {
-        $objGB = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ MinFreeGB = 0.001; MinFreePercent = 101 } }
-        $objGB.Status | Should -Be 'Healthy'
-        $objPercent = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ MinFreeGB = 1000000; MinFreePercent = 0.001 } }
-        $objPercent.Status | Should -Be 'Healthy'
+    It 'Passes only when both limits are met' {
+        $objRow = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ MinFreeGB = 0.001; MinFreePercent = 0.001 } }
+        $objRow.Status | Should -Be 'Healthy'
+    }
+    It 'Reports an issue when either limit is missed' {
+        $objGB = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ MinFreeGB = 1000000; MinFreePercent = 0.001 } }
+        $objGB.Status | Should -Be 'Issue'
+        $objPercent = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ MinFreeGB = 0.001; MinFreePercent = 101 } }
+        $objPercent.Status | Should -Be 'Issue'
+    }
+    It 'Turns a limit off with 0 and still applies the other' {
+        $objGBOff = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ MinFreeGB = 0; MinFreePercent = 0.001 } }
+        $objGBOff.Status | Should -Be 'Healthy'
+        $objGBOffLow = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ MinFreeGB = 0; MinFreePercent = 101 } }
+        $objGBOffLow.Status | Should -Be 'Issue'
+        $objPercentOff = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ MinFreeGB = 0.001; MinFreePercent = 0 } }
+        $objPercentOff.Status | Should -Be 'Healthy'
+        $objPercentOffLow = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ MinFreeGB = 1000000; MinFreePercent = 0 } }
+        $objPercentOffLow.Status | Should -Be 'Issue'
     }
     It 'Reports an issue when both limits are missed and names the drive' {
         $objRow = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ MinFreeGB = 1000000; MinFreePercent = 101 } }
@@ -167,7 +181,7 @@ Describe 'DiskSpace check' {
         $objRow.CanRepair | Should -BeFalse
     }
     It 'Checks every fixed drive with Drives = All' {
-        $objRow = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ Drives = 'All'; MinFreeGB = 0.001 } }
+        $objRow = Invoke-ClientHealthScan -Check $script:objDisk -CheckParameter @{ DiskSpace = @{ Drives = 'All'; MinFreeGB = 0.001; MinFreePercent = 0.001 } }
         $objRow.Status | Should -Be 'Healthy'
         $objRow.Finding | Should -Match ([regex]::Escape($env:SystemDrive))
     }
