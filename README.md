@@ -33,7 +33,7 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 
 | Script | Description |
 |---|---|
-| [Update-AdobeApps/](AppUpdates/Update-AdobeApps/) | Updates the applications that Adobe Creative Cloud installed, with Adobe Remote Update Manager. |
+| [Update-AdobeApps/](AppUpdates/Update-AdobeApps/) | Silently updates the applications that Adobe Creative Cloud installed, with Adobe Remote Update Manager. |
 
 ## Filesystem
 
