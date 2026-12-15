@@ -1,4 +1,4 @@
-# AppVersionUpgrade
+# VersionUpgrade
 
 Finds ConfigMgr applications whose deployed version is newer than the versions that clients have installed, makes a collection of the devices below that version, and deploys the application to it.
 

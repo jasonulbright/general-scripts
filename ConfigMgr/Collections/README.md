@@ -14,10 +14,10 @@ Run the scripts directly from a workstation with the MECM admin console installe
 | Script | Creates | Used by |
 |--|--|--|
 | [`New-HTBasedCollections.ps1`](New-HTBasedCollections.ps1) | "Devices: Hyperthreading Enabled" + "Devices: Hyperthreading Disabled" | `Baselines/CVE-Remediation/Intel-SpecExec-Mitigations/` |
-| [`New-SpecExecTargetCollections.ps1`](New-SpecExecTargetCollections.ps1) | 12 "SpecExec: ..." collections -- {Workstations, Servers, Hyper-V Hosts} x {Intel, AMD} x {HT Enabled, HT Disabled} | Deployment targets for `Registry/New-SpecExecBitmask.ps1` output |
+| [`New-SpecExecTargetCollections.ps1`](New-SpecExecTargetCollections.ps1) | 12 "SpecExec: ..." collections -- {Workstations, Servers, Hyper-V Hosts} x {Intel, AMD} x {HT Enabled, HT Disabled}. Checks `SMS_G_System_SERVER_FEATURE` before it creates anything. | Deployment targets for `Windows/Registry/New-SpecExecBitmask.ps1` output |
 | [`New-OSClassCollections.ps1`](New-OSClassCollections.ps1) | "Devices: Windows Clients" (ProductType 1) + "Devices: Windows Servers" (ProductType 2/3) | `Baselines/Configuration/DeliveryOptimization-DownloadMode/` |
 | [`New-WindowsDevicesCollection.ps1`](New-WindowsDevicesCollection.ps1) | "All Windows Devices" | Fleet-wide `Baselines/Hardening/` + `Baselines/Compliance/` baselines |
-| [`New-ScannerCollections.ps1`](New-ScannerCollections.ps1) | "Scanners: All" parent + one collection per scanner model. Guided: discovers models in hardware inventory, shows each with its device count, and asks yes / no / edit per model before creating anything. `-Discover` lists only; `-All` runs unattended. | Scanner catalog; pairs with `../Scanner-Inventory/` |
+| [`New-ScannerCollections.ps1`](New-ScannerCollections.ps1) | "Scanners: All" parent + one collection per scanner model. Guided: discovers models in hardware inventory, shows each with its device count, and asks yes / no / edit per model before creating anything. `-Discover` lists only; `-All` runs unattended; `-UseClassGuid` uses the Imaging class GUID. | Scanner catalog; pairs with `../Inventory/` |
 
 ## Convention
 

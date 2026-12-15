@@ -171,7 +171,7 @@
 #         after its entry is gone.
 #   1605  No entry matched and -FailIfNotFound is set. Or msiexec returned
 #         1605 and the entry is still present (a stale entry; see
-#         Registry\Remove-AppRegistryEntries.ps1).
+#         Windows\Registry\Remove-AppRegistryEntries.ps1).
 #   1641  The uninstall succeeded and the installer started a restart.
 #   3010  The uninstall succeeded and a restart is needed.
 #   740   The script does not run as an administrator and a selected entry
@@ -1503,7 +1503,7 @@ function New-UninstallPlan {
         return $objPlan
     }
     if (-not $objCommand.Exists) {
-        $objPlan.Reason = ('The uninstaller {0} is not on the device. The entry may be orphaned: see Registry\Remove-AppRegistryEntries.ps1.' -f $objCommand.FilePath)
+        $objPlan.Reason = ('The uninstaller {0} is not on the device. The entry may be orphaned: see Windows\Registry\Remove-AppRegistryEntries.ps1.' -f $objCommand.FilePath)
         return $objPlan
     }
     #endregion Source string
@@ -2095,7 +2095,7 @@ try {
         }
         Write-UninstallLog -Level $strLevel -Message ('{0}: installer exit code {1}, entry present {2}, result {3}, exit code {4}.{5}' -f $strLabel, $intExitCode, $boolPresent, $objOutcome.Result, $objOutcome.ExitCode, $strLogText)
         if ($objOutcome.Result -eq 'StaleEntry') {
-            Write-UninstallLog -Level Warning -Message ('{0}: Windows Installer does not know the product, but the entry is still present. See Registry\Remove-AppRegistryEntries.ps1.' -f $strLabel)
+            Write-UninstallLog -Level Warning -Message ('{0}: Windows Installer does not know the product, but the entry is still present. See Windows\Registry\Remove-AppRegistryEntries.ps1.' -f $strLabel)
         }
         New-UninstallResult -Entry $objEntry -Plan $objPlan -ExitCode $objOutcome.ExitCode -Result $objOutcome.Result -Removed (-not $boolPresent)
         if ($objOutcome.Failed) {

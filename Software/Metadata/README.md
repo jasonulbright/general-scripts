@@ -45,7 +45,7 @@ See [SOURCES.md](SOURCES.md) for the per-script precedent map.
 | Script | Format | Reads | Mechanism |
 |---|---|---|---|
 | [Get-NuspecMetadata.ps1](Get-NuspecMetadata.ps1) | `.nupkg` (NuGet, Chocolatey) | `*.nuspec` | ZIP + XML |
-| [Get-IntunewinMetadata.ps1](Get-IntunewinMetadata.ps1) | `.intunewin` (Intune Win32) | `IntuneWinPackage\Metadata\Detection.xml` | ZIP + XML |
+| [Get-IntunewinMetadata.ps1](Get-IntunewinMetadata.ps1) | `.intunewin` (Intune Win32) | `IntuneWinPackage\Metadata\Detection.xml` | ZIP + XML (AES key fields redacted by default) |
 | [Get-MsixMetadata.ps1](Get-MsixMetadata.ps1) | `.msix` / `.appx` | `AppxManifest.xml` | ZIP + XML |
 | [Get-MsixBundleMetadata.ps1](Get-MsixBundleMetadata.ps1) | `.msixbundle` / `.appxbundle` | `AppxMetadata\AppxBundleManifest.xml` | ZIP + XML |
 | [Get-PsadtMetadata.ps1](Get-PsadtMetadata.ps1) | PSAppDeployToolkit v3 / v4 zip | `Deploy-Application.ps1` / `Invoke-AppDeployToolkit.ps1` | ZIP + regex |

@@ -2,7 +2,7 @@
 
 Builders for ConfigMgr Configuration Items (CI) and Configuration Baselines (CB). Each control has its own folder, grouped by category.
 
-A control folder holds:
+Most control folders hold:
 
 - `New-*.ps1`: the builder. It creates the CI and the baseline, and can deploy the baseline to a collection.
 - `metadata.psd1`: a description of the control (registry surface, OS scope, builder parameters, objects created).

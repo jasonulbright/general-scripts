@@ -121,7 +121,7 @@ These are required for PowerShell, WinForms, and the CIM hostname check.
 |------|---------|
 | 0 | Success -- variables set, TS proceeds |
 | 1 | Failed to initialize TS environment or load config |
-| 1630 | User cancelled -- halts task sequence |
+| 1630 | User cancelled or any other failure (returned by the `.bat` wrapper) -- halts task sequence |
 
 ## File Structure
 

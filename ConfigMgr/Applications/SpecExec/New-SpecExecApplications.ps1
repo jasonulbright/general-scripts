@@ -7,7 +7,7 @@
     Registry detection only, no requirements, InstallForSystem, ForceReboot.
     Does not deploy, distribute content, change local mitigations, or create
     uninstall commands. Deploy only ONE matching profile to each server.
-    Values are taken from Registry\New-SpecExecBitmask.ps1 (both vendor boxes).
+    Values are taken from Windows\Registry\New-SpecExecBitmask.ps1 (both vendor boxes).
 .PARAMETER ContentRoot
     Existing UNC source folder readable by the site server. Each profile gets
     its own SpecExec\<profile>\<ContentVersion> directory. ContentOnly also

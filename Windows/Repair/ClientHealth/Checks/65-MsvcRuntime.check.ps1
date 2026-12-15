@@ -26,7 +26,7 @@
         IncludeDebug = $false
         CheckFiles = $true
     }
-    ManualAction = 'Remove the stale registrations (Registry\Remove-AppRegistryEntries.ps1 with -DisplayName ''*Visual C++*'' and the old -DisplayVersion), repair a broken MSI registration with the MSI repair kit, then install the current redistributable for each architecture.'
+    ManualAction = 'Remove the stale registrations (Windows\Registry\Remove-AppRegistryEntries.ps1 with -DisplayName ''*Visual C++*'' and the old -DisplayVersion), repair a broken MSI registration with the MSI repair kit, then install the current redistributable for each architecture.'
 
     Test = {
         param([hashtable]$Settings)

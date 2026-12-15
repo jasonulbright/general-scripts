@@ -13,7 +13,7 @@ A one-click PowerShell tool that generates a self-contained HTML health report f
 | Network adapters (up only) | Interface name, description, MAC, link speed, IPv4, IPv6, gateway, DNS |
 | Group Policy | `Machine` and `User` `Registry.pol`: existence, size, last-modified, header signature validation (`PReg` v1). Flags corruption. |
 | MECM client | Client version, site code, management point, last policy eval / HW inv / SW inv, cache size, log path |
-| MECM log errors | Per-log collapsed sections for 25+ MECM client logs. Green "clean" tag if no errors, red tag with last 15 `type=3` errors per log if present. Unreadable logs tagged "requires admin". |
+| MECM log errors | Per-log collapsed sections for 25+ MECM client logs. Green "clean" tag if no errors, red tag with last 15 `type=3` errors per log if present. Unreadable logs tagged "requires admin". Includes the Software Center client user log. Reads `.log` and `.lo_` files in shared mode, so it works while CcmExec writes to them. |
 | Windows event log | Last 24h of Critical/Error/Warning from Application + System. **Elevated only** — skipped with a note when run as standard user. |
 | Installed applications | Full 32-bit + 64-bit + per-user enumeration from Uninstall hives. `SystemComponent=1` entries and patches excluded. Scope column distinguishes x64 / x86 / User. |
 

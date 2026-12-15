@@ -1,6 +1,6 @@
 # Client
 
-Scripts that run for one ConfigMgr client.
+Scripts for ConfigMgr clients.
 
 ## Contents
 

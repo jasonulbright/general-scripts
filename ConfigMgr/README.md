@@ -8,7 +8,7 @@ Scripts for Microsoft Configuration Manager (ConfigMgr). Most scripts need the C
 |--------|---------|
 | [`Applications/`](Applications/) | Creators for ConfigMgr applications, and the version upgrade tool. |
 | [`Baselines/`](Baselines/) | Builders for Configuration Items and Configuration Baselines, grouped by category (Compliance, Configuration, CVE-Remediation, Hardening, Maintenance). |
-| [`Client/`](Client/) | Scripts that run for one client: the self-service diagnostic and the management point reset. |
+| [`Client/`](Client/) | Scripts for clients: the self-service diagnostic and the management point reset. |
 | [`Collections/`](Collections/) | Creators for device collections. |
 | [`Deployments/`](Deployments/) | Bulk scripts that deploy, distribute and remove applications. |
 | [`Inventory/`](Inventory/) | Inventory of connected scanners with ConfigMgr Run Scripts and CMPivot. |
