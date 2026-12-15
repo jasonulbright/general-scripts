@@ -2,6 +2,11 @@
 
 All notable changes to General Scripts are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Windows/Repair/ClientHealth/** -- a Disk Space check. A drive passes with at least 40 GB free or at least 20% free; it fails only when both are missed. It checks the Windows drive (`Drives = 'All'` for every fixed drive) and reports only.
+
 ## [1.0.24] - 2026-12-14
 
 ### Changed
