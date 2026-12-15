@@ -33,7 +33,7 @@ Each folder has a `README.md` that lists its subfolders and files and says what 
 
 | Script | Description |
 |---|---|
-| [Update-AdobeCreativeCloud/](AppUpdates/Update-AdobeCreativeCloud/) | Silently updates the Adobe Creative Cloud desktop app when the installer (standalone `Set-up.exe`, Admin Console package `setup.exe` or `.msi`) is newer than the installed copy. Waits for other installs, stops the desktop app processes, runs `--silent`, verifies the version afterward. Exit codes 0, 3010, 1 to 6. |
+| [Update-AdobeApps/](AppUpdates/Update-AdobeApps/) | Updates the applications that Adobe Creative Cloud installed, with Adobe Remote Update Manager. |
 
 ## Filesystem
 
