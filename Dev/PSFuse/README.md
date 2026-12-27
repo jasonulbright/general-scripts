@@ -113,7 +113,7 @@ The sections took 71.6 minutes in total.
 - Example pipelines: 19. Different: 0.
 - Prototype before the changes, with its own cases: failures: 0 of 74
 - Prototype before the changes, with the new regression cases: failures: 11 of 87
-- Current version: failures: 0 of 89 (two regression cases for caller variable names added after the measurement)
+- Current version: failures: 0 of 93 (six regression cases for caller variable names added after the measurement)
 <!-- END:correctness -->
 
 The experiment found and corrected ten defects in the prototype. In each one, PSFuse could return a wrong result without an error:
@@ -372,7 +372,7 @@ Most examples gain time. Four show no gain or a loss: a sum of a text column, on
 - The method works for large, in-memory pipelines without side effects.
 - The compile cost decides the result for a single run. The input size and the number of runs are more important than the pipeline.
 - The automatic fallback keeps the cost of an unsupported pipeline low, but not zero.
-- The results are valid for one computer, PowerShell 7.6 and synthetic data. Other computers can give different values. In Windows PowerShell 5.1 PSFuse runs every pipeline on the stock engine, and the 89 tests pass there.
+- The results are valid for one computer, PowerShell 7.6 and synthetic data. Other computers can give different values. In Windows PowerShell 5.1 PSFuse runs every pipeline on the stock engine, and the 93 tests pass there.
 
 Next steps, if the work continues:
 

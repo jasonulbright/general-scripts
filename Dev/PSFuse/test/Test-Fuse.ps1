@@ -46,6 +46,10 @@ $cases = @(
     @{ N='empty input';         D=@();     P='Where-Object { $_ -gt 1 } | ForEach-Object { $_ }' }
     @{ N='single result';       D=$people; P='Where-Object { $_.Id -eq 7 }' }
     # these must FALL BACK (not fused) but still be correct:
+    @{ N='prop: mixed layouts'; D=@(1..40 | ForEach-Object { if ($_ % 2) { [pscustomobject]@{ A = $_; B = "b$_" } } else { [pscustomobject]@{ B = "b$_"; C = 1; A = $_ } } }); P='ForEach-Object { "$($_.A)-$($_.B)" }' }
+    @{ N='prop: script property'; D=@(1..20 | ForEach-Object { $o = [pscustomobject]@{ A = $_ }; $o | Add-Member -MemberType ScriptProperty -Name Z -Value { $this.A * 2 }; $o }); P='ForEach-Object { $_.Z }' }
+    @{ N='prop: name case'; D=@(1..20 | ForEach-Object { [pscustomobject]@{ Id = $_ } }); P='Where-Object { $_.id -gt 10 } | ForEach-Object { $_.ID }' }
+    @{ N='prop: added later'; D=@(1..20 | ForEach-Object { $o = [pscustomobject]@{ A = $_ }; if ($_ % 3 -eq 0) { $o | Add-Member -NotePropertyName Extra -NotePropertyValue "x$_" }; $o }); P='ForEach-Object { "$($_.A)$($_.Extra)" }' }
     @{ N='fallback: multi-stmt';D=$people; P='ForEach-Object { $x = $_.Id; $x * 2 } | Select-Object -First 3'; Expect='stock' }
     @{ N='fallback: Group {sb}';D=$people; P='Group-Object { $_.Age -gt 40 } | ForEach-Object { $_.Name }'; Expect='stock' }
     @{ N='fallback: here-string';D=$people; P="Select-Object -First 2 | ForEach-Object { @`"`nid=`$(`$_.Id)`n`"@ }"; Expect='stock' }

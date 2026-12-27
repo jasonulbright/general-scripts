@@ -399,17 +399,17 @@ $script:RuntimeAssembly = $null
 function Initialize-FuseRuntime {
     if ($script:RuntimeAssembly) { return }
     if (-not ('FuseRT.R' -as [type])) {
-        # Compile the runtime to a DLL on disk (keyed by source hash) so generated code can reference it.
+        # Compile the runtime to a DLL on disk so generated code can reference it (Add-Type cannot reference an in-memory assembly).
         $h = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($script:RuntimeCs))).Replace('-', '').Substring(0, 12)
         $dir = Join-Path ([System.IO.Path]::GetTempPath()) 'psfuse'
         $null = New-Item -ItemType Directory -Force $dir
-        $dll = Join-Path $dir "FuseRT_$h.dll"
-        if (-not (Test-Path $dll)) {
-            # Write under a unique name and move into place, so two processes never load a half-written file.
-            $tmp = Join-Path $dir ("FuseRT_{0}_{1}.tmp" -f $h, [guid]::NewGuid().ToString('N'))
-            Add-Type -TypeDefinition $script:RuntimeCs -Language CSharp -OutputAssembly $tmp -OutputType Library
-            try { [System.IO.File]::Move($tmp, $dll) } catch [System.IO.IOException] { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
+        # One file for each process, never reused: nothing persists as a cache. A loaded file stays locked until
+        # its process ends, so a later run deletes the files of finished processes and skips the locked ones.
+        foreach ($old in Get-ChildItem -LiteralPath $dir -Filter 'FuseRT_*' -File -ErrorAction SilentlyContinue) {
+            Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue
         }
+        $dll = Join-Path $dir ("FuseRT_{0}_{1}_{2}.dll" -f $h, $PID, [guid]::NewGuid().ToString('N'))
+        Add-Type -TypeDefinition $script:RuntimeCs -Language CSharp -OutputAssembly $dll -OutputType Library
         Add-Type -Path $dll
     }
     $script:RuntimeAssembly = ([type]'FuseRT.R').Assembly
@@ -777,7 +777,7 @@ function Get-FusedPlan([string]$Pipeline) {
                 $rtSrc = $rtSrc.Replace('namespace FuseRT', "namespace FuseRT_$hash")
                 $usings = 'using System; using System.Collections; using System.Collections.Generic; using System.Collections.Concurrent; using System.Globalization; using System.Linq; using System.Linq.Expressions; using System.Management.Automation; using System.Text.RegularExpressions;'
                 $body = ($gen.Source -split "`n" | Select-Object -Skip 1) -join "`n"   # drop the original using line
-                $body = $body.Replace('FuseRT.', "FuseRT_$hash.")   # Run names FuseRT.FuseInput; point it at the embedded copy
+                $body = $body.Replace('FuseRT.FuseInput', "FuseRT_$hash.FuseInput")   # Run names FuseRT.FuseInput; point it at the embedded copy
                 $src = "$usings using FuseRT_$hash;`n" + $body + "`n" + $rtSrc
                 $gen.Source = $src
                 Add-Type -TypeDefinition $src -Language CSharp -ErrorAction Stop
@@ -842,7 +842,7 @@ function Invoke-Fused {
                 $plan.Input = $fuseInput
             }
             $fuseInput.Data = $src
-            $res = $plan.Type::Run($fuseInput, $k)
+            try { $res = $plan.Type::Run($fuseInput, $k) } finally { $fuseInput.Data = $null }
             Write-Verbose 'fused: compiled loop'
             return $res
         } catch {

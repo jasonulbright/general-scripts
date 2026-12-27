@@ -5,7 +5,7 @@ All notable changes to General Scripts are documented in this file.
 ## [Unreleased]
 
 ### Added
-- **Dev/PSFuse/** -- an experiment. PSFuse combines a PowerShell pipeline into one compiled C# loop and runs the stock engine when it cannot. The folder has the source, 89 tests, the benchmark suite, 10 graphs and 7 example scripts.
+- **Dev/PSFuse/** -- an experiment. PSFuse combines a PowerShell pipeline into one compiled C# loop and runs the stock engine when it cannot. The folder has the source, 93 tests, the benchmark suite, 10 graphs and 7 example scripts.
 
 ## [1.0.25] - 2026-12-15
 

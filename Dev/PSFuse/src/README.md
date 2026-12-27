@@ -50,6 +50,6 @@ Because of the second run, use PSFuse only for pipelines without side effects.
 
 ## Known limits
 
-- The compile cost occurs once per pipeline text in each process. There is no disk cache.
+- The compile cost occurs once per pipeline text in each process. There is no disk cache. Each process writes the shared runtime to one DLL in `%TEMP%\psfuse`. A later run deletes the DLLs of finished processes.
 - `Select-Object -First` with a small number on a large array is slower than stock. Stock stops early, but PSFuse first receives the full array.
 - PSFuse fuses only in PowerShell 7. In Windows PowerShell 5.1 every pipeline runs on the stock engine with the reason `needs PowerShell 7`, and the 89 tests pass with the same output as stock.
