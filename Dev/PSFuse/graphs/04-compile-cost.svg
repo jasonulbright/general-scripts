@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 936" width="880" height="936" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+<title id="t">Compile cost per pipeline</title>
+<desc id="d">Time of Get-FusedPlan, median of new processes. Paid once per pipeline text and process. Lower is better.</desc>
+<rect width="880" height="936" fill="#ffffff"/>
+<text x="20" y="30" text-anchor="start" font-size="18" font-weight="600" fill="#191919">Compile cost per pipeline</text>
+<text x="20" y="50" text-anchor="start" font-size="13" font-weight="400" fill="#595959">Time of Get-FusedPlan, median of new processes. Paid once per pipeline text and process. Lower is better.</text>
+<rect x="20" y="62" width="12" height="12" rx="2" fill="#257de0"/>
+<text x="38" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">Later compile in the same process</text>
+<rect x="284.4" y="62" width="12" height="12" rx="2" fill="#f47230"/>
+<text x="302.4" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">First compile in a new process</text>
+<line x1="210" y1="100" x2="210" y2="900" stroke="#e7e7e7" stroke-width="1"/>
+<text x="210" y="918" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">0 ms</text>
+<line x1="334" y1="100" x2="334" y2="900" stroke="#e7e7e7" stroke-width="1"/>
+<text x="334" y="918" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">100 ms</text>
+<line x1="458" y1="100" x2="458" y2="900" stroke="#e7e7e7" stroke-width="1"/>
+<text x="458" y="918" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">200 ms</text>
+<line x1="582" y1="100" x2="582" y2="900" stroke="#e7e7e7" stroke-width="1"/>
+<text x="582" y="918" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">300 ms</text>
+<line x1="706" y1="100" x2="706" y2="900" stroke="#e7e7e7" stroke-width="1"/>
+<text x="706" y="918" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">400 ms</text>
+<line x1="830" y1="100" x2="830" y2="900" stroke="#e7e7e7" stroke-width="1"/>
+<text x="830" y="918" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">500 ms</text>
+<text x="200" y="114" text-anchor="end" font-size="12" font-weight="400" fill="#191919">interp-line</text>
+<line x1="291.6" y1="110" x2="693.7" y2="110" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="291.6" cy="110" r="5" fill="#257de0"/>
+<circle cx="693.7" cy="110" r="5" fill="#f47230"/>
+<text x="200" y="134" text-anchor="end" font-size="12" font-weight="400" fill="#191919">report-5stage</text>
+<line x1="291.3" y1="130" x2="713.3" y2="130" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="291.3" cy="130" r="5" fill="#257de0"/>
+<circle cx="713.3" cy="130" r="5" fill="#f47230"/>
+<text x="200" y="154" text-anchor="end" font-size="12" font-weight="400" fill="#191919">report-group-sort-line</text>
+<line x1="291.2" y1="150" x2="695.5" y2="150" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="291.2" cy="150" r="5" fill="#257de0"/>
+<circle cx="695.5" cy="150" r="5" fill="#f47230"/>
+<text x="200" y="174" text-anchor="end" font-size="12" font-weight="400" fill="#191919">skip100</text>
+<line x1="290.6" y1="170" x2="658.3" y2="170" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="290.6" cy="170" r="5" fill="#257de0"/>
+<circle cx="658.3" cy="170" r="5" fill="#f47230"/>
+<text x="200" y="194" text-anchor="end" font-size="12" font-weight="400" fill="#191919">report-sort-lines</text>
+<line x1="290.4" y1="190" x2="699.6" y2="190" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="290.4" cy="190" r="5" fill="#257de0"/>
+<circle cx="699.6" cy="190" r="5" fill="#f47230"/>
+<text x="200" y="214" text-anchor="end" font-size="12" font-weight="400" fill="#191919">arith-long</text>
+<line x1="290.2" y1="210" x2="686.2" y2="210" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="290.2" cy="210" r="5" fill="#257de0"/>
+<circle cx="686.2" cy="210" r="5" fill="#f47230"/>
+<text x="200" y="234" text-anchor="end" font-size="12" font-weight="400" fill="#191919">filter+filter+expand</text>
+<line x1="290.2" y1="230" x2="681.2" y2="230" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="290.2" cy="230" r="5" fill="#257de0"/>
+<circle cx="681.2" cy="230" r="5" fill="#f47230"/>
+<text x="200" y="254" text-anchor="end" font-size="12" font-weight="400" fill="#191919">string-startswith</text>
+<line x1="290.1" y1="250" x2="680.3" y2="250" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="290.1" cy="250" r="5" fill="#257de0"/>
+<circle cx="680.3" cy="250" r="5" fill="#f47230"/>
+<text x="200" y="274" text-anchor="end" font-size="12" font-weight="400" fill="#191919">filter+property</text>
+<line x1="290" y1="270" x2="671.5" y2="270" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="290" cy="270" r="5" fill="#257de0"/>
+<circle cx="671.5" cy="270" r="5" fill="#f47230"/>
+<text x="200" y="294" text-anchor="end" font-size="12" font-weight="400" fill="#191919">sort+top10</text>
+<line x1="289.9" y1="290" x2="647.6" y2="290" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="289.9" cy="290" r="5" fill="#257de0"/>
+<circle cx="647.6" cy="290" r="5" fill="#f47230"/>
+<text x="200" y="314" text-anchor="end" font-size="12" font-weight="400" fill="#191919">report-top5</text>
+<line x1="289" y1="310" x2="681.6" y2="310" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="289" cy="310" r="5" fill="#257de0"/>
+<circle cx="681.6" cy="310" r="5" fill="#f47230"/>
+<text x="200" y="334" text-anchor="end" font-size="12" font-weight="400" fill="#191919">group-high</text>
+<line x1="288.5" y1="330" x2="649.2" y2="330" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="288.5" cy="330" r="5" fill="#257de0"/>
+<circle cx="649.2" cy="330" r="5" fill="#f47230"/>
+<text x="200" y="354" text-anchor="end" font-size="12" font-weight="400" fill="#191919">string-trim-upper</text>
+<line x1="288.5" y1="350" x2="661.5" y2="350" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="288.5" cy="350" r="5" fill="#257de0"/>
+<circle cx="661.5" cy="350" r="5" fill="#f47230"/>
+<text x="200" y="374" text-anchor="end" font-size="12" font-weight="400" fill="#191919">measure-count</text>
+<line x1="288.4" y1="370" x2="630.9" y2="370" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="288.4" cy="370" r="5" fill="#257de0"/>
+<circle cx="630.9" cy="370" r="5" fill="#f47230"/>
+<text x="200" y="394" text-anchor="end" font-size="12" font-weight="400" fill="#191919">string-like</text>
+<line x1="288.4" y1="390" x2="662" y2="390" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="288.4" cy="390" r="5" fill="#257de0"/>
+<circle cx="662" cy="390" r="5" fill="#f47230"/>
+<text x="200" y="414" text-anchor="end" font-size="12" font-weight="400" fill="#191919">filter+sort+top10</text>
+<line x1="288.4" y1="410" x2="680.6" y2="410" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="288.4" cy="410" r="5" fill="#257de0"/>
+<circle cx="680.6" cy="410" r="5" fill="#f47230"/>
+<text x="200" y="434" text-anchor="end" font-size="12" font-weight="400" fill="#191919">string-regex</text>
+<line x1="288.2" y1="430" x2="662.4" y2="430" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="288.2" cy="430" r="5" fill="#257de0"/>
+<circle cx="662.4" cy="430" r="5" fill="#f47230"/>
+<text x="200" y="454" text-anchor="end" font-size="12" font-weight="400" fill="#191919">group-low-noelement</text>
+<line x1="288.2" y1="450" x2="640.8" y2="450" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="288.2" cy="450" r="5" fill="#257de0"/>
+<circle cx="640.8" cy="450" r="5" fill="#f47230"/>
+<text x="200" y="474" text-anchor="end" font-size="12" font-weight="400" fill="#191919">arith-short</text>
+<line x1="288.1" y1="470" x2="666.8" y2="470" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="288.1" cy="470" r="5" fill="#257de0"/>
+<circle cx="666.8" cy="470" r="5" fill="#f47230"/>
+<text x="200" y="494" text-anchor="end" font-size="12" font-weight="400" fill="#191919">sort-2keys-desc</text>
+<line x1="288.1" y1="490" x2="647.5" y2="490" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="288.1" cy="490" r="5" fill="#257de0"/>
+<circle cx="647.5" cy="490" r="5" fill="#f47230"/>
+<text x="200" y="514" text-anchor="end" font-size="12" font-weight="400" fill="#191919">filter-3cond</text>
+<line x1="288.1" y1="510" x2="673.4" y2="510" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="288.1" cy="510" r="5" fill="#257de0"/>
+<circle cx="673.4" cy="510" r="5" fill="#f47230"/>
+<text x="200" y="534" text-anchor="end" font-size="12" font-weight="400" fill="#191919">filter+select</text>
+<line x1="288" y1="530" x2="675.6" y2="530" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="288" cy="530" r="5" fill="#257de0"/>
+<circle cx="675.6" cy="530" r="5" fill="#f47230"/>
+<text x="200" y="554" text-anchor="end" font-size="12" font-weight="400" fill="#191919">select-expand</text>
+<line x1="287.9" y1="550" x2="645.1" y2="550" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="287.9" cy="550" r="5" fill="#257de0"/>
+<circle cx="645.1" cy="550" r="5" fill="#f47230"/>
+<text x="200" y="574" text-anchor="end" font-size="12" font-weight="400" fill="#191919">filter-vars</text>
+<line x1="287.9" y1="570" x2="665.3" y2="570" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="287.9" cy="570" r="5" fill="#257de0"/>
+<circle cx="665.3" cy="570" r="5" fill="#f47230"/>
+<text x="200" y="594" text-anchor="end" font-size="12" font-weight="400" fill="#191919">project-property</text>
+<line x1="287.7" y1="590" x2="652.9" y2="590" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="287.7" cy="590" r="5" fill="#257de0"/>
+<circle cx="652.9" cy="590" r="5" fill="#f47230"/>
+<text x="200" y="614" text-anchor="end" font-size="12" font-weight="400" fill="#191919">select-3props</text>
+<line x1="287.7" y1="610" x2="639.4" y2="610" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="287.7" cy="610" r="5" fill="#257de0"/>
+<circle cx="639.4" cy="610" r="5" fill="#f47230"/>
+<text x="200" y="634" text-anchor="end" font-size="12" font-weight="400" fill="#191919">measure-sum</text>
+<line x1="287.6" y1="630" x2="641.4" y2="630" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="287.6" cy="630" r="5" fill="#257de0"/>
+<circle cx="641.4" cy="630" r="5" fill="#f47230"/>
+<text x="200" y="654" text-anchor="end" font-size="12" font-weight="400" fill="#191919">filter-1cond</text>
+<line x1="287.6" y1="650" x2="660.4" y2="650" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="287.6" cy="650" r="5" fill="#257de0"/>
+<circle cx="660.4" cy="650" r="5" fill="#f47230"/>
+<text x="200" y="674" text-anchor="end" font-size="12" font-weight="400" fill="#191919">sort-2keys</text>
+<line x1="287.6" y1="670" x2="658.3" y2="670" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="287.6" cy="670" r="5" fill="#257de0"/>
+<circle cx="658.3" cy="670" r="5" fill="#f47230"/>
+<text x="200" y="694" text-anchor="end" font-size="12" font-weight="400" fill="#191919">interp-short</text>
+<line x1="287.6" y1="690" x2="677.1" y2="690" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="287.6" cy="690" r="5" fill="#257de0"/>
+<circle cx="677.1" cy="690" r="5" fill="#f47230"/>
+<text x="200" y="714" text-anchor="end" font-size="12" font-weight="400" fill="#191919">report-filter-measure</text>
+<line x1="287.4" y1="710" x2="672.8" y2="710" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="287.4" cy="710" r="5" fill="#257de0"/>
+<circle cx="672.8" cy="710" r="5" fill="#f47230"/>
+<text x="200" y="734" text-anchor="end" font-size="12" font-weight="400" fill="#191919">first10</text>
+<line x1="287.4" y1="730" x2="645.1" y2="730" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="287.4" cy="730" r="5" fill="#257de0"/>
+<circle cx="645.1" cy="730" r="5" fill="#f47230"/>
+<text x="200" y="754" text-anchor="end" font-size="12" font-weight="400" fill="#191919">group-2keys</text>
+<line x1="287.1" y1="750" x2="641.3" y2="750" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="287.1" cy="750" r="5" fill="#257de0"/>
+<circle cx="641.3" cy="750" r="5" fill="#f47230"/>
+<text x="200" y="774" text-anchor="end" font-size="12" font-weight="400" fill="#191919">sort-1key</text>
+<line x1="287.1" y1="770" x2="643.4" y2="770" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="287.1" cy="770" r="5" fill="#257de0"/>
+<circle cx="643.4" cy="770" r="5" fill="#f47230"/>
+<text x="200" y="794" text-anchor="end" font-size="12" font-weight="400" fill="#191919">rare-filter+first10</text>
+<line x1="287.1" y1="790" x2="663.6" y2="790" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="287.1" cy="790" r="5" fill="#257de0"/>
+<circle cx="663.6" cy="790" r="5" fill="#f47230"/>
+<text x="200" y="814" text-anchor="end" font-size="12" font-weight="400" fill="#191919">group-high-noelement</text>
+<line x1="287.1" y1="810" x2="641.6" y2="810" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="287.1" cy="810" r="5" fill="#257de0"/>
+<circle cx="641.6" cy="810" r="5" fill="#f47230"/>
+<text x="200" y="834" text-anchor="end" font-size="12" font-weight="400" fill="#191919">filter+first10</text>
+<line x1="286.6" y1="830" x2="663.8" y2="830" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="286.6" cy="830" r="5" fill="#257de0"/>
+<circle cx="663.8" cy="830" r="5" fill="#f47230"/>
+<text x="200" y="854" text-anchor="end" font-size="12" font-weight="400" fill="#191919">sort-1key-ties</text>
+<line x1="286.3" y1="850" x2="639.3" y2="850" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="286.3" cy="850" r="5" fill="#257de0"/>
+<circle cx="639.3" cy="850" r="5" fill="#f47230"/>
+<text x="200" y="874" text-anchor="end" font-size="12" font-weight="400" fill="#191919">measure-4stats</text>
+<line x1="286.1" y1="870" x2="639.3" y2="870" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="286.1" cy="870" r="5" fill="#257de0"/>
+<circle cx="639.3" cy="870" r="5" fill="#f47230"/>
+<text x="200" y="894" text-anchor="end" font-size="12" font-weight="400" fill="#191919">group-low</text>
+<line x1="285.5" y1="890" x2="639.5" y2="890" stroke="#c2c2c2" stroke-width="2"/>
+<circle cx="285.5" cy="890" r="5" fill="#257de0"/>
+<circle cx="639.5" cy="890" r="5" fill="#f47230"/>
+</svg>

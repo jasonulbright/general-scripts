@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 730" width="900" height="730" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+<title id="t">Time by input size</title>
+<desc id="d">Median time per call, warm, log-log scale. Lower is better. Compile time is not included.</desc>
+<rect width="900" height="730" fill="#ffffff"/>
+<text x="20" y="30" text-anchor="start" font-size="18" font-weight="600" fill="#191919">Time by input size</text>
+<text x="20" y="50" text-anchor="start" font-size="13" font-weight="400" fill="#595959">Median time per call, warm, log-log scale. Lower is better. Compile time is not included.</text>
+<rect x="20" y="62" width="12" height="12" rx="2" fill="#f47230"/>
+<text x="38" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">Stock</text>
+<rect x="94" y="62" width="12" height="12" rx="2" fill="#257de0"/>
+<text x="112" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">PSFuse</text>
+<text x="80" y="106" text-anchor="start" font-size="14" font-weight="600" fill="#191919">filter+property</text>
+<line x1="80" y1="348" x2="420" y2="348" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="352" text-anchor="end" font-size="12" font-weight="400" fill="#595959">0.01 ms</text>
+<line x1="80" y1="309.7" x2="420" y2="309.7" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="313.7" text-anchor="end" font-size="12" font-weight="400" fill="#595959">0.1 ms</text>
+<line x1="80" y1="271.3" x2="420" y2="271.3" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="275.3" text-anchor="end" font-size="12" font-weight="400" fill="#595959">1 ms</text>
+<line x1="80" y1="233" x2="420" y2="233" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="237" text-anchor="end" font-size="12" font-weight="400" fill="#595959">10 ms</text>
+<line x1="80" y1="194.7" x2="420" y2="194.7" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="198.7" text-anchor="end" font-size="12" font-weight="400" fill="#595959">100 ms</text>
+<line x1="80" y1="156.3" x2="420" y2="156.3" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="160.3" text-anchor="end" font-size="12" font-weight="400" fill="#595959">1,000 ms</text>
+<line x1="80" y1="118" x2="420" y2="118" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="122" text-anchor="end" font-size="12" font-weight="400" fill="#595959">10,000 ms</text>
+<text x="80" y="366" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1</text>
+<text x="136.7" y="366" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">10</text>
+<text x="193.3" y="366" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">100</text>
+<text x="250" y="366" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1k</text>
+<text x="306.7" y="366" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">10k</text>
+<text x="363.3" y="366" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">100k</text>
+<text x="420" y="366" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1M</text>
+<text x="250" y="386" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">Input objects</text>
+<polyline points="80,338.4 136.7,328.8 193.3,302.1 250,261.7 306.7,214.1 363.3,182.3 402.9,147.2 420,128.6" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="80" cy="338.4" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="136.7" cy="328.8" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="193.3" cy="302.1" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="250" cy="261.7" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="306.7" cy="214.1" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="363.3" cy="182.3" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="402.9" cy="147.2" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="420" cy="128.6" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="80,332.4 136.7,330.8 193.3,324.7 250,289.5 306.7,249.1 363.3,212.4 402.9,188 420,174.4" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="80" cy="332.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="136.7" cy="330.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="193.3" cy="324.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="250" cy="289.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="306.7" cy="249.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="363.3" cy="212.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="402.9" cy="188" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="420" cy="174.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<text x="510" y="106" text-anchor="start" font-size="14" font-weight="600" fill="#191919">group-low</text>
+<line x1="510" y1="348" x2="850" y2="348" stroke="#e7e7e7" stroke-width="1"/>
+<text x="502" y="352" text-anchor="end" font-size="12" font-weight="400" fill="#595959">0.01 ms</text>
+<line x1="510" y1="309.7" x2="850" y2="309.7" stroke="#e7e7e7" stroke-width="1"/>
+<text x="502" y="313.7" text-anchor="end" font-size="12" font-weight="400" fill="#595959">0.1 ms</text>
+<line x1="510" y1="271.3" x2="850" y2="271.3" stroke="#e7e7e7" stroke-width="1"/>
+<text x="502" y="275.3" text-anchor="end" font-size="12" font-weight="400" fill="#595959">1 ms</text>
+<line x1="510" y1="233" x2="850" y2="233" stroke="#e7e7e7" stroke-width="1"/>
+<text x="502" y="237" text-anchor="end" font-size="12" font-weight="400" fill="#595959">10 ms</text>
+<line x1="510" y1="194.7" x2="850" y2="194.7" stroke="#e7e7e7" stroke-width="1"/>
+<text x="502" y="198.7" text-anchor="end" font-size="12" font-weight="400" fill="#595959">100 ms</text>
+<line x1="510" y1="156.3" x2="850" y2="156.3" stroke="#e7e7e7" stroke-width="1"/>
+<text x="502" y="160.3" text-anchor="end" font-size="12" font-weight="400" fill="#595959">1,000 ms</text>
+<line x1="510" y1="118" x2="850" y2="118" stroke="#e7e7e7" stroke-width="1"/>
+<text x="502" y="122" text-anchor="end" font-size="12" font-weight="400" fill="#595959">10,000 ms</text>
+<text x="510" y="366" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1</text>
+<text x="566.7" y="366" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">10</text>
+<text x="623.3" y="366" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">100</text>
+<text x="680" y="366" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1k</text>
+<text x="736.7" y="366" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">10k</text>
+<text x="793.3" y="366" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">100k</text>
+<text x="850" y="366" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1M</text>
+<text x="680" y="386" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">Input objects</text>
+<polyline points="510,345.5 566.7,338.7 623.3,312.6 680,266.9 736.7,213.9 793.3,185 832.9,153.3 850,137.3" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="510" cy="345.5" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="566.7" cy="338.7" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="623.3" cy="312.6" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="680" cy="266.9" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="736.7" cy="213.9" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="793.3" cy="185" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="832.9" cy="153.3" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="850" cy="137.3" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="510,332.7 566.7,329.5 623.3,323.6 680,289.6 736.7,258.9 793.3,211.9 832.9,183.5 850,172.3" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="510" cy="332.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="566.7" cy="329.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="623.3" cy="323.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="680" cy="289.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="736.7" cy="258.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="793.3" cy="211.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="832.9" cy="183.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="850" cy="172.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<text x="80" y="426" text-anchor="start" font-size="14" font-weight="600" fill="#191919">sort-1key</text>
+<line x1="80" y1="668" x2="420" y2="668" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="672" text-anchor="end" font-size="12" font-weight="400" fill="#595959">0.01 ms</text>
+<line x1="80" y1="629.7" x2="420" y2="629.7" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="633.7" text-anchor="end" font-size="12" font-weight="400" fill="#595959">0.1 ms</text>
+<line x1="80" y1="591.3" x2="420" y2="591.3" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="595.3" text-anchor="end" font-size="12" font-weight="400" fill="#595959">1 ms</text>
+<line x1="80" y1="553" x2="420" y2="553" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="557" text-anchor="end" font-size="12" font-weight="400" fill="#595959">10 ms</text>
+<line x1="80" y1="514.7" x2="420" y2="514.7" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="518.7" text-anchor="end" font-size="12" font-weight="400" fill="#595959">100 ms</text>
+<line x1="80" y1="476.3" x2="420" y2="476.3" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="480.3" text-anchor="end" font-size="12" font-weight="400" fill="#595959">1,000 ms</text>
+<line x1="80" y1="438" x2="420" y2="438" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="442" text-anchor="end" font-size="12" font-weight="400" fill="#595959">10,000 ms</text>
+<text x="80" y="686" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1</text>
+<text x="136.7" y="686" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">10</text>
+<text x="193.3" y="686" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">100</text>
+<text x="250" y="686" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1k</text>
+<text x="306.7" y="686" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">10k</text>
+<text x="363.3" y="686" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">100k</text>
+<text x="420" y="686" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1M</text>
+<text x="250" y="706" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">Input objects</text>
+<polyline points="80,667.7 136.7,658 193.3,632.3 250,590.8 306.7,542.2 363.3,501.1 402.9,463.1 420,449.4" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="80" cy="667.7" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="136.7" cy="658" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="193.3" cy="632.3" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="250" cy="590.8" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="306.7" cy="542.2" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="363.3" cy="501.1" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="402.9" cy="463.1" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="420" cy="449.4" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="80,654.1 136.7,651.6 193.3,640.8 250,601 306.7,561.5 363.3,510.2 402.9,474.8 420,458.3" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="80" cy="654.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="136.7" cy="651.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="193.3" cy="640.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="250" cy="601" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="306.7" cy="561.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="363.3" cy="510.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="402.9" cy="474.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="420" cy="458.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<text x="510" y="426" text-anchor="start" font-size="14" font-weight="600" fill="#191919">filter+first10</text>
+<line x1="510" y1="668" x2="850" y2="668" stroke="#e7e7e7" stroke-width="1"/>
+<text x="502" y="672" text-anchor="end" font-size="12" font-weight="400" fill="#595959">0.01 ms</text>
+<line x1="510" y1="629.7" x2="850" y2="629.7" stroke="#e7e7e7" stroke-width="1"/>
+<text x="502" y="633.7" text-anchor="end" font-size="12" font-weight="400" fill="#595959">0.1 ms</text>
+<line x1="510" y1="591.3" x2="850" y2="591.3" stroke="#e7e7e7" stroke-width="1"/>
+<text x="502" y="595.3" text-anchor="end" font-size="12" font-weight="400" fill="#595959">1 ms</text>
+<line x1="510" y1="553" x2="850" y2="553" stroke="#e7e7e7" stroke-width="1"/>
+<text x="502" y="557" text-anchor="end" font-size="12" font-weight="400" fill="#595959">10 ms</text>
+<line x1="510" y1="514.7" x2="850" y2="514.7" stroke="#e7e7e7" stroke-width="1"/>
+<text x="502" y="518.7" text-anchor="end" font-size="12" font-weight="400" fill="#595959">100 ms</text>
+<line x1="510" y1="476.3" x2="850" y2="476.3" stroke="#e7e7e7" stroke-width="1"/>
+<text x="502" y="480.3" text-anchor="end" font-size="12" font-weight="400" fill="#595959">1,000 ms</text>
+<line x1="510" y1="438" x2="850" y2="438" stroke="#e7e7e7" stroke-width="1"/>
+<text x="502" y="442" text-anchor="end" font-size="12" font-weight="400" fill="#595959">10,000 ms</text>
+<text x="510" y="686" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1</text>
+<text x="566.7" y="686" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">10</text>
+<text x="623.3" y="686" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">100</text>
+<text x="680" y="686" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1k</text>
+<text x="736.7" y="686" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">10k</text>
+<text x="793.3" y="686" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">100k</text>
+<text x="850" y="686" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1M</text>
+<text x="680" y="706" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">Input objects</text>
+<polyline points="510,641.5 566.7,649.5 623.3,627 680,609.5 736.7,601.6 793.3,605.3 832.9,599.1 850,595.2" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="510" cy="641.5" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="566.7" cy="649.5" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="623.3" cy="627" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="680" cy="609.5" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="736.7" cy="601.6" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="793.3" cy="605.3" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="832.9" cy="599.1" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="850" cy="595.2" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="510,637.4 566.7,652.4 623.3,649 680,622.8 736.7,604.3 793.3,581.2 832.9,555.8 850,544.6" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="510" cy="637.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="566.7" cy="652.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="623.3" cy="649" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="680" cy="622.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="736.7" cy="604.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="793.3" cy="581.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="832.9" cy="555.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="850" cy="544.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+</svg>

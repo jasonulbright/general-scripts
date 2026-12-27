@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 508" width="900" height="508" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+<title id="t">Speedup by pipeline family, 100,000 objects</title>
+<desc id="d">Stock time / fused time, warm, log scale. Higher is better for PSFuse. Compile time is not included.</desc>
+<rect width="900" height="508" fill="#ffffff"/>
+<text x="20" y="30" text-anchor="start" font-size="18" font-weight="600" fill="#191919">Speedup by pipeline family, 100,000 objects</text>
+<text x="20" y="50" text-anchor="start" font-size="13" font-weight="400" fill="#595959">Stock time / fused time, warm, log scale. Higher is better for PSFuse. Compile time is not included.</text>
+<rect x="20" y="62" width="12" height="12" rx="2" fill="#257de0"/>
+<text x="38" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">Family median, fused is faster</text>
+<rect x="264" y="62" width="12" height="12" rx="2" fill="#f47230"/>
+<text x="282" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">Family median, stock is faster</text>
+<rect x="508" y="62" width="12" height="12" rx="2" fill="#0e3d7e"/>
+<text x="526" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">One pipeline</text>
+<line x1="220" y1="116" x2="220" y2="468" stroke="#e7e7e7" stroke-width="1"/>
+<text x="220" y="486" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">0.1x</text>
+<line x1="358.4" y1="116" x2="358.4" y2="468" stroke="#e7e7e7" stroke-width="1"/>
+<text x="358.4" y="486" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">0.3x</text>
+<line x1="510" y1="116" x2="510" y2="468" stroke="#e7e7e7" stroke-width="1"/>
+<text x="510" y="486" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1x</text>
+<line x1="648.4" y1="116" x2="648.4" y2="468" stroke="#e7e7e7" stroke-width="1"/>
+<text x="648.4" y="486" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">3x</text>
+<line x1="800" y1="116" x2="800" y2="468" stroke="#e7e7e7" stroke-width="1"/>
+<text x="800" y="486" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">10x</text>
+<text x="210" y="136" text-anchor="end" font-size="12" font-weight="400" fill="#191919">Report (3-5 stages) (5)</text>
+<rect x="510" y="123" width="241" height="18" rx="2" fill="#257de0"/>
+<circle cx="653.7" cy="132" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="722.3" cy="132" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="751.5" cy="132" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="758" cy="132" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="762.2" cy="132" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="773.2" y="136" text-anchor="start" font-size="12" font-weight="400" fill="#191919">6.8x</text>
+<text x="210" y="168" text-anchor="end" font-size="12" font-weight="400" fill="#191919">Filter (3)</text>
+<rect x="510" y="155" width="238" height="18" rx="2" fill="#257de0"/>
+<circle cx="707.2" cy="164" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="748.2" cy="164" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="753.4" cy="164" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="764.4" y="168" text-anchor="start" font-size="12" font-weight="400" fill="#191919">6.63x</text>
+<text x="210" y="200" text-anchor="end" font-size="12" font-weight="400" fill="#191919">String match (3)</text>
+<rect x="510" y="187" width="236" height="18" rx="2" fill="#257de0"/>
+<circle cx="742.9" cy="196" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="746.1" cy="196" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="796.1" cy="196" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="807.1" y="200" text-anchor="start" font-size="12" font-weight="400" fill="#191919">6.52x</text>
+<text x="210" y="232" text-anchor="end" font-size="12" font-weight="400" fill="#191919">Filter + project (3)</text>
+<rect x="510" y="219" width="227" height="18" rx="2" fill="#257de0"/>
+<circle cx="655.3" cy="228" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="737.5" cy="228" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="779" cy="228" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="790" y="232" text-anchor="start" font-size="12" font-weight="400" fill="#191919">6.09x</text>
+<text x="210" y="264" text-anchor="end" font-size="12" font-weight="400" fill="#191919">Group (5)</text>
+<rect x="510" y="251" width="204" height="18" rx="2" fill="#257de0"/>
+<circle cx="618.2" cy="260" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="631.9" cy="260" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="713.9" cy="260" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="722.1" cy="260" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="765.8" cy="260" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="776.8" y="264" text-anchor="start" font-size="12" font-weight="400" fill="#191919">5.05x</text>
+<text x="210" y="296" text-anchor="end" font-size="12" font-weight="400" fill="#191919">String build (3)</text>
+<rect x="510" y="283" width="174" height="18" rx="2" fill="#257de0"/>
+<circle cx="674.4" cy="292" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="683.6" cy="292" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="777.7" cy="292" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="788.7" y="296" text-anchor="start" font-size="12" font-weight="400" fill="#191919">3.97x</text>
+<text x="210" y="328" text-anchor="end" font-size="12" font-weight="400" fill="#191919">Measure (3)</text>
+<rect x="510" y="315" width="169" height="18" rx="2" fill="#257de0"/>
+<circle cx="670.2" cy="324" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="679.3" cy="324" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="747.5" cy="324" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="758.5" y="328" text-anchor="start" font-size="12" font-weight="400" fill="#191919">3.84x</text>
+<text x="210" y="360" text-anchor="end" font-size="12" font-weight="400" fill="#191919">Project (3)</text>
+<rect x="510" y="347" width="149" height="18" rx="2" fill="#257de0"/>
+<circle cx="605.3" cy="356" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="658.9" cy="356" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="700.7" cy="356" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="711.7" y="360" text-anchor="start" font-size="12" font-weight="400" fill="#191919">3.26x</text>
+<text x="210" y="392" text-anchor="end" font-size="12" font-weight="400" fill="#191919">Select -First/-Skip (4)</text>
+<rect x="510" y="379" width="145" height="18" rx="2" fill="#257de0"/>
+<circle cx="222.5" cy="388" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="327.6" cy="388" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="737.4" cy="388" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="764.7" cy="388" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="775.7" y="392" text-anchor="start" font-size="12" font-weight="400" fill="#191919">3.16x</text>
+<text x="210" y="424" text-anchor="end" font-size="12" font-weight="400" fill="#191919">Arithmetic (2)</text>
+<rect x="510" y="411" width="114" height="18" rx="2" fill="#257de0"/>
+<circle cx="590.2" cy="420" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="649.9" cy="420" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="660.9" y="424" text-anchor="start" font-size="12" font-weight="400" fill="#191919">2.46x</text>
+<text x="210" y="456" text-anchor="end" font-size="12" font-weight="400" fill="#191919">Sort (6)</text>
+<rect x="510" y="443" width="86" height="18" rx="2" fill="#257de0"/>
+<circle cx="578.8" cy="452" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="583.3" cy="452" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="591.9" cy="452" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="599.7" cy="452" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="600.8" cy="452" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="656.8" cy="452" r="4.5" fill="#0e3d7e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="667.8" y="456" text-anchor="start" font-size="12" font-weight="400" fill="#191919">1.98x</text>
+<line x1="510" y1="112" x2="510" y2="468" stroke="#595959" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="510" y="108" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1x = same speed</text>
+</svg>

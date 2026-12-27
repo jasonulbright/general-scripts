@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 464" width="900" height="464" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+<title id="t">Cost of a fallback</title>
+<desc id="d">Invoke-Fused time / plain stock time for pipelines that end on the stock engine. Lower is better.</desc>
+<rect width="900" height="464" fill="#ffffff"/>
+<text x="20" y="30" text-anchor="start" font-size="18" font-weight="600" fill="#191919">Cost of a fallback</text>
+<text x="20" y="50" text-anchor="start" font-size="13" font-weight="400" fill="#595959">Invoke-Fused time / plain stock time for pipelines that end on the stock engine. Lower is better.</text>
+<rect x="20" y="62" width="12" height="12" rx="2" fill="#84b9f3"/>
+<text x="38" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">10,000 objects</text>
+<rect x="155.2" y="62" width="12" height="12" rx="2" fill="#1757ac"/>
+<text x="173.2" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">100,000 objects</text>
+<line x1="220" y1="116" x2="220" y2="424" stroke="#e7e7e7" stroke-width="1"/>
+<text x="220" y="442" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">0x</text>
+<line x1="365" y1="116" x2="365" y2="424" stroke="#e7e7e7" stroke-width="1"/>
+<text x="365" y="442" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">0.5x</text>
+<line x1="510" y1="116" x2="510" y2="424" stroke="#e7e7e7" stroke-width="1"/>
+<text x="510" y="442" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1x</text>
+<line x1="655" y1="116" x2="655" y2="424" stroke="#e7e7e7" stroke-width="1"/>
+<text x="655" y="442" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1.5x</text>
+<line x1="800" y1="116" x2="800" y2="424" stroke="#e7e7e7" stroke-width="1"/>
+<text x="800" y="442" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">2x</text>
+<text x="210" y="142" text-anchor="end" font-size="12" font-weight="400" fill="#191919">bail at first object</text>
+<rect x="220" y="120" width="226" height="17" rx="2" fill="#84b9f3"/>
+<text x="453.2" y="132.5" text-anchor="start" font-size="12" font-weight="400" fill="#191919">0.78x</text>
+<rect x="220" y="139" width="331" height="17" rx="2" fill="#1757ac"/>
+<text x="557.6" y="151.5" text-anchor="start" font-size="12" font-weight="400" fill="#191919">1.14x</text>
+<text x="210" y="186" text-anchor="end" font-size="12" font-weight="400" fill="#191919">bail at last object</text>
+<rect x="220" y="164" width="357" height="17" rx="2" fill="#84b9f3"/>
+<text x="583.7" y="176.5" text-anchor="start" font-size="12" font-weight="400" fill="#191919">1.23x</text>
+<rect x="220" y="183" width="394" height="17" rx="2" fill="#1757ac"/>
+<text x="621.4" y="195.5" text-anchor="start" font-size="12" font-weight="400" fill="#191919">1.36x</text>
+<text x="210" y="230" text-anchor="end" font-size="12" font-weight="400" fill="#191919">bail at last object (line build)</text>
+<rect x="220" y="208" width="496" height="17" rx="2" fill="#84b9f3"/>
+<text x="722.9" y="220.5" text-anchor="start" font-size="12" font-weight="400" fill="#191919">1.71x</text>
+<rect x="220" y="227" width="412" height="17" rx="2" fill="#1757ac"/>
+<text x="638.8" y="239.5" text-anchor="start" font-size="12" font-weight="400" fill="#191919">1.42x</text>
+<text x="210" y="274" text-anchor="end" font-size="12" font-weight="400" fill="#191919">cast expression</text>
+<rect x="220" y="252" width="307" height="17" rx="2" fill="#84b9f3"/>
+<text x="534.4" y="264.5" text-anchor="start" font-size="12" font-weight="400" fill="#191919">1.06x</text>
+<rect x="220" y="271" width="304" height="17" rx="2" fill="#1757ac"/>
+<text x="531.5" y="283.5" text-anchor="start" font-size="12" font-weight="400" fill="#191919">1.05x</text>
+<text x="210" y="318" text-anchor="end" font-size="12" font-weight="400" fill="#191919">group by scriptblock</text>
+<rect x="220" y="296" width="273" height="17" rx="2" fill="#84b9f3"/>
+<text x="499.6" y="308.5" text-anchor="start" font-size="12" font-weight="400" fill="#191919">0.94x</text>
+<rect x="220" y="315" width="273" height="17" rx="2" fill="#1757ac"/>
+<text x="499.6" y="327.5" text-anchor="start" font-size="12" font-weight="400" fill="#191919">0.94x</text>
+<text x="210" y="362" text-anchor="end" font-size="12" font-weight="400" fill="#191919">other command (Sort -Unique)</text>
+<rect x="220" y="340" width="299" height="17" rx="2" fill="#84b9f3"/>
+<text x="525.7" y="352.5" text-anchor="start" font-size="12" font-weight="400" fill="#191919">1.03x</text>
+<rect x="220" y="359" width="296" height="17" rx="2" fill="#1757ac"/>
+<text x="522.8" y="371.5" text-anchor="start" font-size="12" font-weight="400" fill="#191919">1.02x</text>
+<text x="210" y="406" text-anchor="end" font-size="12" font-weight="400" fill="#191919">two statements</text>
+<rect x="220" y="384" width="307" height="17" rx="2" fill="#84b9f3"/>
+<text x="534.4" y="396.5" text-anchor="start" font-size="12" font-weight="400" fill="#191919">1.06x</text>
+<rect x="220" y="403" width="302" height="17" rx="2" fill="#1757ac"/>
+<text x="528.6" y="415.5" text-anchor="start" font-size="12" font-weight="400" fill="#191919">1.04x</text>
+<line x1="510" y1="112" x2="510" y2="424" stroke="#595959" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="510" y="108" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1x = plain stock</text>
+</svg>

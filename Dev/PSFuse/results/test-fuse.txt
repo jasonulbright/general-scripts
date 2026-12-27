@@ -1,0 +1,3 @@
+Prototype before the changes, with its own cases: failures: 0 of 74
+Prototype before the changes, with the new regression cases: failures: 11 of 87
+Current version: failures: 0 of 87

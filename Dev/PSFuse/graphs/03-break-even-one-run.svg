@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 460" width="860" height="460" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+<title id="t">One cold run in a new process: where PSFuse breaks even</title>
+<desc id="d">Stock time / fused time including script load and compile, log-log scale. Below 1x PSFuse loses.</desc>
+<rect width="860" height="460" fill="#ffffff"/>
+<text x="20" y="30" text-anchor="start" font-size="18" font-weight="600" fill="#191919">One cold run in a new process: where PSFuse breaks even</text>
+<text x="20" y="50" text-anchor="start" font-size="13" font-weight="400" fill="#595959">Stock time / fused time including script load and compile, log-log scale. Below 1x PSFuse loses.</text>
+<rect x="20" y="62" width="12" height="12" rx="2" fill="#257de0"/>
+<text x="38" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">filter+property</text>
+<rect x="162" y="62" width="12" height="12" rx="2" fill="#f47230"/>
+<text x="180" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">group-low</text>
+<rect x="263.2" y="62" width="12" height="12" rx="2" fill="#00b894"/>
+<text x="281.2" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">interp-line</text>
+<rect x="378" y="62" width="12" height="12" rx="2" fill="#f2a600"/>
+<text x="396" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">measure-4stats</text>
+<rect x="513.2" y="62" width="12" height="12" rx="2" fill="#ee7fac"/>
+<text x="531.2" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">report-group-sort-line</text>
+<line x1="80" y1="400" x2="800" y2="400" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="404" text-anchor="end" font-size="12" font-weight="400" fill="#595959">0.01x</text>
+<line x1="80" y1="352.3" x2="800" y2="352.3" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="356.3" text-anchor="end" font-size="12" font-weight="400" fill="#595959">0.03x</text>
+<line x1="80" y1="300" x2="800" y2="300" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="304" text-anchor="end" font-size="12" font-weight="400" fill="#595959">0.1x</text>
+<line x1="80" y1="252.3" x2="800" y2="252.3" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="256.3" text-anchor="end" font-size="12" font-weight="400" fill="#595959">0.3x</text>
+<line x1="80" y1="200" x2="800" y2="200" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="204" text-anchor="end" font-size="12" font-weight="400" fill="#595959">1x</text>
+<line x1="80" y1="152.3" x2="800" y2="152.3" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="156.3" text-anchor="end" font-size="12" font-weight="400" fill="#595959">3x</text>
+<line x1="80" y1="100" x2="800" y2="100" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="104" text-anchor="end" font-size="12" font-weight="400" fill="#595959">10x</text>
+<text x="80" y="418" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1k</text>
+<text x="370.7" y="418" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">10k</text>
+<text x="509.3" y="418" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">30k</text>
+<text x="661.3" y="418" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">100k</text>
+<text x="800" y="418" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">300k</text>
+<text x="440" y="438" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">Input objects</text>
+<line x1="80" y1="200" x2="800" y2="200" stroke="#595959" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="84" y="194" text-anchor="start" font-size="12" font-weight="400" fill="#595959">1x = break-even</text>
+<polyline points="80,365.8 370.7,280.4 509.3,233.2 661.3,197.8 800,170" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="80" cy="365.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="370.7" cy="280.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="509.3" cy="233.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="661.3" cy="197.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="800" cy="170" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="80,385.4 370.7,291.7 509.3,235.2 661.3,197.3 800,149.1" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="80" cy="385.4" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="370.7" cy="291.7" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="509.3" cy="235.2" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="661.3" cy="197.3" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="800" cy="149.1" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="80,356.9 370.7,276.2 509.3,238.6 661.3,203.7 800,169.4" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="80" cy="356.9" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="370.7" cy="276.2" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="509.3" cy="238.6" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="661.3" cy="203.7" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="800" cy="169.4" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="80,382.4 370.7,293.2 509.3,237.6 661.3,190.1 800,142.2" fill="none" stroke="#f2a600" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="80" cy="382.4" r="4.5" fill="#f2a600" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="370.7" cy="293.2" r="4.5" fill="#f2a600" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="509.3" cy="237.6" r="4.5" fill="#f2a600" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="661.3" cy="190.1" r="4.5" fill="#f2a600" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="800" cy="142.2" r="4.5" fill="#f2a600" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="80,335.7 370.7,275.2 509.3,230 661.3,159.4 800,126" fill="none" stroke="#ee7fac" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="80" cy="335.7" r="4.5" fill="#ee7fac" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="370.7" cy="275.2" r="4.5" fill="#ee7fac" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="509.3" cy="230" r="4.5" fill="#ee7fac" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="661.3" cy="159.4" r="4.5" fill="#ee7fac" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="800" cy="126" r="4.5" fill="#ee7fac" stroke="#ffffff" stroke-width="1.5"/>
+</svg>

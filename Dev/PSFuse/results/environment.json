@@ -1,0 +1,11 @@
+{
+  "Date": "2026-12-26",
+  "PowerShell": "7.6.11",
+  "DotNet": ".NET 10.0.16",
+  "OperatingSystem": "Microsoft Windows 11 Pro 10.0.26300",
+  "Processor": "Intel(R) Core(TM) Ultra 7 265K",
+  "LogicalProcessors": 20,
+  "MemoryGB": 31.0,
+  "ServerGC": false,
+  "Quick": false
+}

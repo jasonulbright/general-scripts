@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 460" width="860" height="460" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+<title id="t">Speedup by filter selectivity, 100,000 objects</title>
+<desc id="d">Stock time / fused time, warm. Higher is better for PSFuse.</desc>
+<rect width="860" height="460" fill="#ffffff"/>
+<text x="20" y="30" text-anchor="start" font-size="18" font-weight="600" fill="#191919">Speedup by filter selectivity, 100,000 objects</text>
+<text x="20" y="50" text-anchor="start" font-size="13" font-weight="400" fill="#595959">Stock time / fused time, warm. Higher is better for PSFuse.</text>
+<rect x="20" y="62" width="12" height="12" rx="2" fill="#257de0"/>
+<text x="38" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">filter only</text>
+<rect x="134.8" y="62" width="12" height="12" rx="2" fill="#f47230"/>
+<text x="152.8" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">filter + build a line</text>
+<line x1="80" y1="400" x2="800" y2="400" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="404" text-anchor="end" font-size="12" font-weight="400" fill="#595959">0x</text>
+<line x1="80" y1="250" x2="800" y2="250" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="254" text-anchor="end" font-size="12" font-weight="400" fill="#595959">5x</text>
+<line x1="80" y1="100" x2="800" y2="100" stroke="#e7e7e7" stroke-width="1"/>
+<text x="72" y="104" text-anchor="end" font-size="12" font-weight="400" fill="#595959">10x</text>
+<text x="80" y="418" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">0%</text>
+<text x="260" y="418" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">25%</text>
+<text x="440" y="418" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">50%</text>
+<text x="620" y="418" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">75%</text>
+<text x="800" y="418" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">100%</text>
+<text x="440" y="438" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">Share of the input that passes the filter</text>
+<line x1="80" y1="370" x2="800" y2="370" stroke="#595959" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="84" y="364" text-anchor="start" font-size="12" font-weight="400" fill="#595959">1x = same speed</text>
+<polyline points="87.2,166.6 152,166.7 260,202.5 440,202.3 728,223.1 800,227.3" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="87.2" cy="166.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="152" cy="166.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="260" cy="202.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="440" cy="202.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="728" cy="223.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="800" cy="227.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="87.2,186.3 152,193.3 260,203.1 440,207.9 728,226.1 800,251.2" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="87.2" cy="186.3" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="152" cy="193.3" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="260" cy="203.1" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="440" cy="207.9" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="728" cy="226.1" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="800" cy="251.2" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+</svg>

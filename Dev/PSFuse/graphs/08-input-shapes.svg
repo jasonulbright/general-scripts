@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 572" width="920" height="572" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+<title id="t">Speedup by input shape, 100,000 objects</title>
+<desc id="d">Stock time / fused time, warm, log scale. Higher is better for PSFuse.</desc>
+<rect width="920" height="572" fill="#ffffff"/>
+<text x="20" y="30" text-anchor="start" font-size="18" font-weight="600" fill="#191919">Speedup by input shape, 100,000 objects</text>
+<text x="20" y="50" text-anchor="start" font-size="13" font-weight="400" fill="#595959">Stock time / fused time, warm, log scale. Higher is better for PSFuse.</text>
+<rect x="20" y="62" width="12" height="12" rx="2" fill="#257de0"/>
+<text x="38" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">Fused is faster</text>
+<rect x="162" y="62" width="12" height="12" rx="2" fill="#f47230"/>
+<text x="180" y="72" text-anchor="start" font-size="12" font-weight="400" fill="#595959">Stock is faster</text>
+<line x1="310" y1="116" x2="310" y2="532" stroke="#e7e7e7" stroke-width="1"/>
+<text x="310" y="550" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1x</text>
+<line x1="382.7" y1="116" x2="382.7" y2="532" stroke="#e7e7e7" stroke-width="1"/>
+<text x="382.7" y="550" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">3x</text>
+<line x1="462.4" y1="116" x2="462.4" y2="532" stroke="#e7e7e7" stroke-width="1"/>
+<text x="462.4" y="550" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">10x</text>
+<line x1="535.2" y1="116" x2="535.2" y2="532" stroke="#e7e7e7" stroke-width="1"/>
+<text x="535.2" y="550" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">30x</text>
+<line x1="614.8" y1="116" x2="614.8" y2="532" stroke="#e7e7e7" stroke-width="1"/>
+<text x="614.8" y="550" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">100x</text>
+<line x1="687.6" y1="116" x2="687.6" y2="532" stroke="#e7e7e7" stroke-width="1"/>
+<text x="687.6" y="550" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">300x</text>
+<line x1="767.3" y1="116" x2="767.3" y2="532" stroke="#e7e7e7" stroke-width="1"/>
+<text x="767.3" y="550" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1,000x</text>
+<line x1="840" y1="116" x2="840" y2="532" stroke="#e7e7e7" stroke-width="1"/>
+<text x="840" y="550" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">3,000x</text>
+<text x="300" y="133" text-anchor="end" font-size="12" font-weight="400" fill="#191919">pscustomobject, 9 properties: filter+project</text>
+<rect x="310" y="120" width="129" height="18" rx="2" fill="#257de0"/>
+<text x="446" y="133" text-anchor="start" font-size="12" font-weight="400" fill="#191919">7.02x</text>
+<text x="300" y="159" text-anchor="end" font-size="12" font-weight="400" fill="#191919">pscustomobject, 9 properties: group</text>
+<rect x="310" y="146" width="114" height="18" rx="2" fill="#257de0"/>
+<text x="431.3" y="159" text-anchor="start" font-size="12" font-weight="400" fill="#191919">5.62x</text>
+<text x="300" y="185" text-anchor="end" font-size="12" font-weight="400" fill="#191919">pscustomobject, 40 properties: filter+project</text>
+<rect x="310" y="172" width="135" height="18" rx="2" fill="#257de0"/>
+<text x="451.6" y="185" text-anchor="start" font-size="12" font-weight="400" fill="#191919">7.63x</text>
+<text x="300" y="211" text-anchor="end" font-size="12" font-weight="400" fill="#191919">pscustomobject, 40 properties: group</text>
+<rect x="310" y="198" width="131" height="18" rx="2" fill="#257de0"/>
+<text x="447.8" y="211" text-anchor="start" font-size="12" font-weight="400" fill="#191919">7.22x</text>
+<text x="300" y="237" text-anchor="end" font-size="12" font-weight="400" fill="#191919">hashtable: filter+project</text>
+<rect x="310" y="224" width="181" height="18" rx="2" fill="#257de0"/>
+<text x="497.9" y="237" text-anchor="start" font-size="12" font-weight="400" fill="#191919">15.4x</text>
+<text x="300" y="263" text-anchor="end" font-size="12" font-weight="400" fill="#191919">hashtable: group</text>
+<rect x="310" y="250" width="528" height="18" rx="2" fill="#257de0"/>
+<text x="844.9" y="263" text-anchor="start" font-size="12" font-weight="400" fill="#191919">2,907x</text>
+<text x="300" y="289" text-anchor="end" font-size="12" font-weight="400" fill="#191919">int: filter+project</text>
+<rect x="310" y="276" width="249" height="18" rx="2" fill="#257de0"/>
+<text x="565.5" y="289" text-anchor="start" font-size="12" font-weight="400" fill="#191919">42.7x</text>
+<text x="300" y="315" text-anchor="end" font-size="12" font-weight="400" fill="#191919">int: measure</text>
+<rect x="310" y="302" width="221" height="18" rx="2" fill="#257de0"/>
+<text x="538.1" y="315" text-anchor="start" font-size="12" font-weight="400" fill="#191919">28.2x</text>
+<text x="300" y="341" text-anchor="end" font-size="12" font-weight="400" fill="#191919">double: filter+project</text>
+<rect x="310" y="328" width="208" height="18" rx="2" fill="#257de0"/>
+<text x="524.6" y="341" text-anchor="start" font-size="12" font-weight="400" fill="#191919">23x</text>
+<text x="300" y="367" text-anchor="end" font-size="12" font-weight="400" fill="#191919">double: measure</text>
+<rect x="310" y="354" width="199" height="18" rx="2" fill="#257de0"/>
+<text x="516.1" y="367" text-anchor="start" font-size="12" font-weight="400" fill="#191919">20.2x</text>
+<text x="300" y="393" text-anchor="end" font-size="12" font-weight="400" fill="#191919">string: filter+project</text>
+<rect x="310" y="380" width="117" height="18" rx="2" fill="#257de0"/>
+<text x="434.2" y="393" text-anchor="start" font-size="12" font-weight="400" fill="#191919">5.87x</text>
+<text x="300" y="419" text-anchor="end" font-size="12" font-weight="400" fill="#191919">string: regex filter</text>
+<rect x="310" y="406" width="186" height="18" rx="2" fill="#257de0"/>
+<text x="503" y="419" text-anchor="start" font-size="12" font-weight="400" fill="#191919">16.6x</text>
+<text x="300" y="445" text-anchor="end" font-size="12" font-weight="400" fill="#191919">.NET FileInfo: filter+project</text>
+<rect x="310" y="432" width="97" height="18" rx="2" fill="#257de0"/>
+<text x="414.2" y="445" text-anchor="start" font-size="12" font-weight="400" fill="#191919">4.34x</text>
+<text x="300" y="471" text-anchor="end" font-size="12" font-weight="400" fill="#191919">.NET FileInfo: measure</text>
+<rect x="310" y="458" width="91" height="18" rx="2" fill="#257de0"/>
+<text x="408.2" y="471" text-anchor="start" font-size="12" font-weight="400" fill="#191919">3.97x</text>
+<text x="300" y="497" text-anchor="end" font-size="12" font-weight="400" fill="#191919">.NET Process: filter+project</text>
+<rect x="310" y="484" width="110" height="18" rx="2" fill="#257de0"/>
+<text x="426.7" y="497" text-anchor="start" font-size="12" font-weight="400" fill="#191919">5.25x</text>
+<text x="300" y="523" text-anchor="end" font-size="12" font-weight="400" fill="#191919">.NET Process: group</text>
+<rect x="310" y="510" width="127" height="18" rx="2" fill="#257de0"/>
+<text x="443.6" y="523" text-anchor="start" font-size="12" font-weight="400" fill="#191919">6.77x</text>
+<line x1="310" y1="112" x2="310" y2="532" stroke="#595959" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="310" y="108" text-anchor="middle" font-size="12" font-weight="400" fill="#595959">1x = same speed</text>
+</svg>
