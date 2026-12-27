@@ -27,11 +27,17 @@ using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Management.Automation;
 using System.Text.RegularExpressions;
 
 namespace FuseRT {
   public class Bail : Exception { public Bail(string m) : base(m) {} }
+
+
+  // Carries the input array into the compiled loop. PowerShell copies an object[] argument when it calls a .NET
+  // method (about 40 ms per million items), but it stores an array in a field of a plain object without a copy.
+  public sealed class FuseInput { public object Data; }
 
   public static class R {
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -54,8 +60,68 @@ namespace FuseRT {
       "PSObject", "PSBase", "PSAdapted", "PSExtended", "PSTypeNames" };
     static object Missing(string name) { if (Special.Contains(name)) throw new Bail("special member " + name); return null; }
 
+    // Fast path for note properties of PSObjects (pscustomobject, Select-Object and Group-Object results):
+    // read the instance member table directly instead of the integrating Properties collection.
+    // Anything else (missing name, other member kinds, AutomationNull) uses the original lookup below.
+    static readonly Func<object, object> GetInstanceMembers = MakeInstanceMembersGetter();
+    static Func<object, System.Collections.Specialized.OrderedDictionary> GetMembersTable;
+    static readonly ConcurrentDictionary<string, int> Slots = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+    static Func<object, object> MakeInstanceMembersGetter() {
+      try {
+        var f = typeof(PSObject).GetField("_instanceMembers", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        if (f == null) return null;
+        var p = System.Linq.Expressions.Expression.Parameter(typeof(object));
+        return System.Linq.Expressions.Expression.Lambda<Func<object, object>>(
+          System.Linq.Expressions.Expression.Convert(System.Linq.Expressions.Expression.Field(System.Linq.Expressions.Expression.Convert(p, typeof(PSObject)), f), typeof(object)), p).Compile();
+      } catch (Exception) { return null; }
+    }
+
+    static bool TryFastProp(PSObject pso, string name, out object value) {
+      value = null;
+      if (GetInstanceMembers == null) return false;
+      object im;
+      try { im = GetInstanceMembers(pso); } catch (Exception) { return false; }
+      if (im == null) return false;
+      var getTable = GetMembersTable;
+      if (getTable == null) {
+        try {
+          var mp = im.GetType().GetProperty("Members", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+          if (mp == null || mp.PropertyType != typeof(System.Collections.Specialized.OrderedDictionary)) return false;
+          var q = System.Linq.Expressions.Expression.Parameter(typeof(object));
+          getTable = System.Linq.Expressions.Expression.Lambda<Func<object, System.Collections.Specialized.OrderedDictionary>>(
+            System.Linq.Expressions.Expression.Property(System.Linq.Expressions.Expression.Convert(q, im.GetType()), mp), q).Compile();
+        } catch (Exception) { return false; }
+        GetMembersTable = getTable;
+      }
+      var od = getTable(im);
+      PSMemberInfo m = null;
+      int idx;
+      if (!Slots.TryGetValue(name, out idx)) idx = -1;
+      if (idx >= 0 && idx < od.Count) {
+        var cand = od[idx] as PSMemberInfo;
+        if (cand != null && string.Equals(cand.Name, name, StringComparison.OrdinalIgnoreCase)) m = cand;
+      }
+      if (m == null) {
+        m = od[name] as PSMemberInfo;
+        if (m == null) return false;
+        // Remember the position of this name, so the next object with the same layout can read it
+        // by position. The position is only used when the name there still matches.
+        for (int j = 0; j < od.Count; j++) {
+          var c = od[j] as PSMemberInfo;
+          if (c != null && string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) { Slots[name] = j; break; }
+        }
+      }
+      if (!(m is PSNoteProperty)) return false;
+      object v = m.Value;
+      if (v == null || ReferenceEquals(v, System.Management.Automation.Internal.AutomationNull.Value)) return false;
+      value = v;
+      return true;
+    }
+
     public static object Prop(object o, string name) {
       if (o == null) return Missing(name);
+      if (o is PSObject fastPso && TryFastProp(fastPso, name, out object fastValue)) return fastValue;
       object bo = o is PSObject pp ? pp.BaseObject : o;
       if (bo is IDictionary d) {
         if (d.Contains(name)) return d[name];
@@ -338,7 +404,12 @@ function Initialize-FuseRuntime {
         $dir = Join-Path ([System.IO.Path]::GetTempPath()) 'psfuse'
         $null = New-Item -ItemType Directory -Force $dir
         $dll = Join-Path $dir "FuseRT_$h.dll"
-        if (-not (Test-Path $dll)) { Add-Type -TypeDefinition $script:RuntimeCs -Language CSharp -OutputAssembly $dll -OutputType Library }
+        if (-not (Test-Path $dll)) {
+            # Write under a unique name and move into place, so two processes never load a half-written file.
+            $tmp = Join-Path $dir ("FuseRT_{0}_{1}.tmp" -f $h, [guid]::NewGuid().ToString('N'))
+            Add-Type -TypeDefinition $script:RuntimeCs -Language CSharp -OutputAssembly $tmp -OutputType Library
+            try { [System.IO.File]::Move($tmp, $dll) } catch [System.IO.IOException] { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
+        }
         Add-Type -Path $dll
     }
     $script:RuntimeAssembly = ([type]'FuseRT.R').Assembly
@@ -649,7 +720,7 @@ function ConvertTo-FuseSource([string]$Pipeline, [string]$ClassName) {
     $segments.Add(@{ Body = ($cur -join "`n"); Counters = @($counters); Barrier = $null })
 
     $sb = [System.Text.StringBuilder]::new()
-    [void]$sb.AppendLine('using System; using System.Collections.Generic; using System.Linq; using FuseRT;')
+    [void]$sb.AppendLine('using System; using System.Collections.Generic; using FuseRT;')
     [void]$sb.AppendLine('namespace FuseGen {')
     [void]$sb.AppendLine("public static class $ClassName {")
     foreach ($c in $ctx.Consts) { [void]$sb.AppendLine("  $c") }
@@ -668,8 +739,8 @@ function ConvertTo-FuseSource([string]$Pipeline, [string]$ClassName) {
         [void]$sb.AppendLine('  }')
         $i++
     }
-    [void]$sb.AppendLine('  public static object[] Run(object[] src, object[] K) {')
-    [void]$sb.AppendLine('    var l = S0(src, K);')
+    [void]$sb.AppendLine('  public static object[] Run(FuseRT.FuseInput input, object[] K) {')
+    [void]$sb.AppendLine('    var l = S0((object[])input.Data, K);')
     for ($j = 0; $j -lt $segments.Count; $j++) {
         if ($segments[$j].Barrier) {
             [void]$sb.AppendLine("    $($segments[$j].Barrier)")
@@ -691,17 +762,28 @@ function Get-FusedPlan([string]$Pipeline) {
         $cn = "G_$hash"
         $gen = ConvertTo-FuseSource $Pipeline $cn
         if (-not ("FuseGen.$cn" -as [type])) {
-            # Dynamic assemblies can't be referenced by later Add-Type calls, so each generated class
-            # carries its own copy of the runtime helpers under a unique namespace.
-            $rtSrc = ($script:RuntimeCs -split "`n" | Where-Object { $_ -notmatch '^using ' }) -join "`n"
-            $rtSrc = $rtSrc.Replace('namespace FuseRT', "namespace FuseRT_$hash")
-            $usings = 'using System; using System.Collections; using System.Collections.Generic; using System.Collections.Concurrent; using System.Globalization; using System.Linq; using System.Management.Automation; using System.Text.RegularExpressions;'
-            $body = ($gen.Source -split "`n" | Select-Object -Skip 1) -join "`n"   # drop the original using line
-            $src = "$usings using FuseRT_$hash;`n" + $body + "`n" + $rtSrc
-            $gen.Source = $src
-            Add-Type -TypeDefinition $src -Language CSharp -ErrorAction Stop
+            # The shared runtime is compiled once per process (or loaded from its DLL on disk) and referenced here,
+            # so each pipeline compiles only its own small loop.
+            try {
+                Initialize-FuseRuntime
+                $refs = @($script:RuntimeAssembly.Location, [psobject].Assembly.Location)
+                # On .NET (PowerShell 7) the compiler needs these facade assemblies named explicitly. On .NET Framework they are not separate assemblies.
+                if ($PSVersionTable.PSEdition -eq 'Core') { $refs += 'System.Runtime', 'System.Collections' }
+                $refs = @($refs | Where-Object { $_ })
+                Add-Type -TypeDefinition $gen.Source -Language CSharp -ReferencedAssemblies $refs -ErrorAction Stop
+            } catch {
+                # Fallback: the previous method, a copy of the runtime helpers inside each generated assembly.
+                $rtSrc = ($script:RuntimeCs -split "`n" | Where-Object { $_ -notmatch '^using ' }) -join "`n"
+                $rtSrc = $rtSrc.Replace('namespace FuseRT', "namespace FuseRT_$hash")
+                $usings = 'using System; using System.Collections; using System.Collections.Generic; using System.Collections.Concurrent; using System.Globalization; using System.Linq; using System.Linq.Expressions; using System.Management.Automation; using System.Text.RegularExpressions;'
+                $body = ($gen.Source -split "`n" | Select-Object -Skip 1) -join "`n"   # drop the original using line
+                $body = $body.Replace('FuseRT.', "FuseRT_$hash.")   # Run names FuseRT.FuseInput; point it at the embedded copy
+                $src = "$usings using FuseRT_$hash;`n" + $body + "`n" + $rtSrc
+                $gen.Source = $src
+                Add-Type -TypeDefinition $src -Language CSharp -ErrorAction Stop
+            }
         }
-        $entry = @{ Type = [type]"FuseGen.$cn"; Vars = $gen.Vars; Source = $gen.Source; Reason = $null }
+        $entry = @{ Type = [type]"FuseGen.$cn"; Vars = $gen.Vars; Source = $gen.Source; Reason = $null; Input = $null }
     } catch {
         $m = $_.Exception.Message
         if ($_.Exception -is [FuseUnsupported]) { $m = "unsupported: $m" } else { $m = "compile failed: $m" }
@@ -753,7 +835,14 @@ function Invoke-Fused {
             }
             # direct assignment (not via an if-expression) so an existing object[] is passed without a copy
             if ($InputObject -is [object[]]) { $src = $InputObject } else { [object[]]$src = @($InputObject) }
-            $res = $plan.Type::Run($src, $k)
+            $fuseInput = $plan.Input
+            if (-not $fuseInput) {
+                # Take the holder type from Run's own signature: the shared FuseRT.FuseInput, or the embedded copy (FuseRT_<hash>.FuseInput) in the fallback.
+                $fuseInput = [Activator]::CreateInstance($plan.Type.GetMethod('Run').GetParameters()[0].ParameterType)
+                $plan.Input = $fuseInput
+            }
+            $fuseInput.Data = $src
+            $res = $plan.Type::Run($fuseInput, $k)
             Write-Verbose 'fused: compiled loop'
             return $res
         } catch {
