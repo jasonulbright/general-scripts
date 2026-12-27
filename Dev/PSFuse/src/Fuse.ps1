@@ -683,6 +683,7 @@ function ConvertTo-FuseSource([string]$Pipeline, [string]$ClassName) {
 }
 
 function Get-FusedPlan([string]$Pipeline) {
+    if ($PSVersionTable.PSVersion.Major -lt 7) { return @{ Type = $null; Reason = 'needs PowerShell 7' } }
     if ($script:Cache.ContainsKey($Pipeline)) { return $script:Cache[$Pipeline] }
     $entry = $null
     try {
@@ -710,12 +711,21 @@ function Get-FusedPlan([string]$Pipeline) {
     $entry
 }
 
-function Invoke-Stock([string]$Pipeline, $InputObject, [hashtable]$Variables) {
-    # Prefixed names: a plain local here would hide or overwrite a variable of the caller with the same name.
-    foreach ($psfuseName in $Variables.Keys) { Set-Variable -Name $psfuseName -Value $Variables[$psfuseName] }
-    # same shape as: $data | <stages>
-    $psfuseBlock = [scriptblock]::Create('$input | ' + $Pipeline)
-    $InputObject | & $psfuseBlock
+function Invoke-Stock([string]$psfusePipeline, $psfuseInput, [hashtable]$psfuseVars) {
+    # Every name here has the psfuse prefix: a plain local would hide or overwrite a variable of the caller with the same name.
+    $psfuseBlock = [scriptblock]::Create('$input | ' + $psfusePipeline)
+    foreach ($psfuseName in @($psfuseVars.Keys)) { Set-Variable -Name $psfuseName -Value $psfuseVars[$psfuseName] }
+    $psfuseInput | & $psfuseBlock
+}
+
+function Get-FusePipelineVariable([string]$Pipeline) {
+    $tokens = $null; $errors = $null
+    $ast = [Parser]::ParseInput($Pipeline, [ref]$tokens, [ref]$errors)
+    $skip = @('_', 'PSItem', 'input', 'true', 'false', 'null', 'this', 'args', 'PSCmdlet', 'MyInvocation')
+    $ast.FindAll({ param($node) $node -is [VariableExpressionAst] }, $true) |
+        ForEach-Object { $_.VariablePath.UserPath } |
+        Where-Object { $_ -notin $skip -and $_ -notmatch ':' } |
+        Select-Object -Unique
 }
 
 function Invoke-Fused {
@@ -747,12 +757,19 @@ function Invoke-Fused {
             Write-Verbose 'fused: compiled loop'
             return $res
         } catch {
-            Write-Verbose "fused run failed ($($_.Exception.InnerException.Message ?? $_.Exception.Message)); re-running on stock engine"
+            Write-Verbose "fused run failed ($(if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message })); re-running on stock engine"
         }
     } else { Write-Verbose "stock engine ($($plan.Reason))" }
     # stock path (needs caller variables visible: copy them in)
-    # A local such as $n or $i hides the variable of the caller, so pass on the values resolved above.
-    $vars = $resolved
+    # A local of this function hides a variable of the caller with the same name, so copy the variables of the pipeline from the caller scope.
+    $vars = @{}
+    foreach ($n2 in (Get-FusePipelineVariable $Pipeline)) {
+        if ($resolved.ContainsKey($n2)) { $vars[$n2] = $resolved[$n2] }
+        else {
+            $found = Get-Variable -Name $n2 -Scope 1 -ErrorAction SilentlyContinue
+            if ($found) { $vars[$n2] = $found.Value }
+        }
+    }
     foreach ($k2 in $Variables.Keys) { $vars[$k2] = $Variables[$k2] }
     Invoke-Stock $Pipeline $InputObject $vars
 }

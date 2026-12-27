@@ -52,5 +52,4 @@ Because of the second run, use PSFuse only for pipelines without side effects.
 
 - The compile cost occurs once per pipeline text in each process. There is no disk cache.
 - `Select-Object -First` with a small number on a large array is slower than stock. Stock stops early, but PSFuse first receives the full array.
-- When PSFuse rejects a pipeline, a caller variable with the same name as a parameter or local variable of `Invoke-Fused` (for example `$plan`, `$vars` or `$Pipeline`) can have a wrong value. Pass such values with `-Variables`.
-- PSFuse needs PowerShell 7. Windows PowerShell 5.1 is not tested.
+- PSFuse fuses only in PowerShell 7. In Windows PowerShell 5.1 every pipeline runs on the stock engine with the reason `needs PowerShell 7`, and the 89 tests pass with the same output as stock.

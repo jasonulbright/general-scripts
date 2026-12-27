@@ -1,3 +1,6 @@
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '', Justification = 'The tested pipelines read these variables by name.')]
+param()
+
 . (Join-Path -Path $PSScriptRoot -ChildPath '../src/Fuse.ps1')
 $ErrorActionPreference = 'Stop'
 
@@ -115,6 +118,7 @@ $cases = @(
 function Norm($x) { ($x | ForEach-Object { if ($null -eq $_) { '<null>' } else { ($_ | ConvertTo-Json -Compress -Depth 4 -WarningAction SilentlyContinue) + '|' + $_.psobject.TypeNames[0] } }) -join "`n" }
 
 $fail = 0
+$fusionAvailable = $PSVersionTable.PSVersion.Major -ge 7
 foreach ($c in $cases) {
     $stockErr = $null; $fusedErr = $null; $stock = $null; $fused = $null
     # Stock `Select-Object -First n` prepends a "Selected.*" type name to the first INPUT object (a side
@@ -129,15 +133,27 @@ foreach ($c in $cases) {
     $mode = if ($plan.Type) { 'FUSED ' } else { 'stock ' }
     $ok = $same
     if ($c.Expect -eq 'stock' -and $plan.Type) { $ok = $false }
-    if (-not $c.Expect -and -not $plan.Type) { $ok = $false }
+    if (-not $c.Expect -and -not $plan.Type -and $fusionAvailable) { $ok = $false }
     $tag = if ($ok) { 'PASS' } else { $fail++; 'FAIL' }
     '{0} {1} {2,-22} {3}' -f $tag, $mode, $c.N, $(if (-not $plan.Type) { "($($plan.Reason))" } else { '' })
     if (-not $same) {
         $a = "$(Norm $stock) $stockErr"; $b = "$(Norm $fused) $fusedErr"
         "   stock : $($a.Substring(0, [Math]::Min(300, $a.Length)))"; "   fused : $($b.Substring(0, [Math]::Min(300, $b.Length)))"
     }
-    elseif (-not $ok -and -not $plan.Type -and -not $c.Expect) { "   (expected fusion, got: $($plan.Reason))" }
+    elseif (-not $ok -and -not $plan.Type -and -not $c.Expect -and $fusionAvailable) { "   (expected fusion, got: $($plan.Reason))" }
+}
+# Caller variables with the name of a local of Invoke-Fused must keep the value of the caller on the stock path.
+$regressionCount = 0
+$plan = 5; $vars = 7; $Pipeline = 'x'; $resolved = 1; $InputObject = 2; $Variables = 3
+$regressionText = 'Where-Object { $_.Id -gt $plan } | ForEach-Object { [int]$_.Id + $vars + $Pipeline.Length + $resolved + $InputObject + $Variables } | Select-Object -First 5'
+$expected = $people | Where-Object { $_.Id -gt $plan } | ForEach-Object { [int]$_.Id + $vars + $Pipeline.Length + $resolved + $InputObject + $Variables } | Select-Object -First 5
+foreach ($regressionForce in $false, $true) {
+    $regressionCount++
+    $got = if ($regressionForce) { Invoke-Fused -InputObject $people -Pipeline $regressionText -ForceStock } else { Invoke-Fused -InputObject $people -Pipeline $regressionText }
+    $regressionOk = ((Norm $got) -ceq (Norm $expected))
+    $regressionTag = if ($regressionOk) { 'PASS' } else { $fail++; 'FAIL' }
+    '{0} stock  caller variable names (ForceStock={1})' -f $regressionTag, $regressionForce
 }
 ''
-"failures: $fail of $($cases.Count)"
+"failures: $fail of $($cases.Count + $regressionCount)"
 exit $fail
