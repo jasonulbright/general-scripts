@@ -17,7 +17,7 @@ The window is [CollectionCreatorWindow.xaml](CollectionCreatorWindow.xaml). Disc
 | Site code | discovered in the background |
 | SQL Server | empty |
 | Database | discovered in the background |
-| Provider for the CM drive | empty, which uses the SQL Server |
+| Provider for the CM drive | empty, discovered automatically |
 | Discovery name filter | `%`, matched against `ARPDisplayName0` |
 
 Discover reads `v_GS_INSTALLED_SOFTWARE` directly and counts distinct devices for each ARP display name. It includes software inventory from devices that have no computer system inventory record. It also reads `ProductVersion0`; if that column is missing, it runs the query without that column and logs the fallback. Discover uses only SQL and does not load the Configuration Manager module. The version shown in the grid is the version in the ARP display name, or `ProductVersion0` when the name has no version.
@@ -106,7 +106,17 @@ This proof of concept has not been run on Windows, on Windows PowerShell 5.1, or
 
 Site code, SQL Server, database, and provider can be left blank. After the window appears, a background run fills the connection fields. Discover also fills a blank site code, SQL Server, or database before it queries. When site code, SQL Server, and database are all filled, the run skips connection discovery.
 
-The site code comes from the current ConfigMgr site drive, the only site drive, `SUITE_CM_SITECODE` or `APP_PACKAGER_SITE`, or WMI `SMS_ProviderLocation` on the SMS Provider.
+At startup, the background run imports the Configuration Manager module and logs how long the import took. It uses the site drive from the PowerShell session that launched the window, or the site drive created by importing the module. The site code is the drive name, and the provider is the drive root.
+
+When there is no site drive, or the Provider field is blank for a later action, the window checks the provider environment variables, the ConfigMgr site drives, and the console's saved connection in the registry. If none is found and a SQL Server was entered, later actions use that SQL Server as the provider. Startup prefill does not use the SQL Server as the provider. The window never uses the local computer name as a fallback. If no provider is found, it logs a message asking for the SMS Provider and skips WMI discovery.
+
+The site code comes from the current ConfigMgr site drive, the only site drive, `SUITE_CM_SITECODE` or `APP_PACKAGER_SITE`, the matching saved console connection in the registry, or WMI `SMS_ProviderLocation` on the SMS Provider.
+
+The saved console connection is read in this order:
+
+1. `HKCU:\Software\Microsoft\ConfigMgr10\AdminUI\MRU\<n>`, value `ServerName`, starting with the lowest number (`1` is the most recent connection). The matching `SiteCode` value is also used when no site drive is available. The older `Admin UI` path with a space is checked if this path has no connection.
+2. `HKLM:\SOFTWARE\WOW6432Node\Microsoft\ConfigMgr10\AdminUI\Connection`, value `Server`.
+3. `HKLM:\SOFTWARE\Microsoft\ConfigMgr10\AdminUI\Connection`, value `Server`.
 
 The SQL Server and database come from `Get-CMSiteRole -RoleName 'SMS SQL Server'` when the site drive is available, or from WMI `SMS_SCI_SiteDefinition` (`SQLServerName`, `SQLDatabaseName`). If the database is still blank, `CM_<site code>` is used.
 

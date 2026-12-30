@@ -15,7 +15,10 @@
     .\Start-CollectionCreatorGui.ps1
 #>
 [CmdletBinding()]
-param()
+param(
+    [string]$InitialSessionSiteCode = '',
+    [string]$InitialSessionProvider = ''
+)
 
 Set-StrictMode -Version Latest
 
@@ -626,13 +629,20 @@ function Import-CmModule {
 function Connect-CmDrive {
     param(
         [Parameter(Mandatory)][string]$SiteCode,
-        [Parameter(Mandatory)][string]$Provider
+        [AllowEmptyString()][AllowNull()][string]$Provider
     )
     Import-CmModule
-    Write-CreatorLog -Stage -Message ('Connecting to ConfigMgr site {0} through {1}.' -f $SiteCode, $Provider)
     if (-not (Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue)) {
+        if ([string]::IsNullOrWhiteSpace($Provider)) {
+            $Provider = [string](Get-DiscoveredProvider -ProviderMachineName '' -SqlServer '')
+        }
+        if ([string]::IsNullOrWhiteSpace($Provider)) {
+            throw 'No SMS Provider was found. Type the SMS Provider server name in the Provider field and try again.'
+        }
         New-PSDrive -Name $SiteCode -PSProvider CMSite -Root $Provider -Scope Global -ErrorAction Stop | Out-Null
     }
+    $drive = Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction Stop
+    Write-CreatorLog -Stage -Message ('Connecting to ConfigMgr site {0} through {1}.' -f $SiteCode, (Get-DriveRoot -Drive $drive))
     Set-Location -Path "$($SiteCode):\" -ErrorAction Stop
     Write-CreatorLog ('Connected to ConfigMgr site {0}.' -f $SiteCode)
 }
@@ -825,22 +835,162 @@ function Get-CmSiteDrives {
     return @(Get-PSDrive -PSProvider CMSite -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
 }
 
+function Write-ProviderDiscovery {
+    param(
+        [Parameter(Mandatory)][string]$Message,
+        [switch]$Stage
+    )
+    $context = Get-Variable -Name creatorContext -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $context) {
+        Write-Verbose $Message
+        return
+    }
+    Write-CreatorLog -Message $Message -Stage:$Stage
+}
+
+function Get-DiscoveryDrive {
+    $location = Get-Location
+    if ($location -and $location.PSObject.Properties['Drive'] -and $location.Drive) {
+        $drive = $location.Drive
+        if ($drive.PSObject.Properties['Provider'] -and $drive.Provider -and [string]$drive.Provider.Name -eq 'CMSite' -and [string]$drive.Name -match '^[A-Za-z0-9]{3}$') {
+            return $drive
+        }
+    }
+    $drives = @(Get-CmSiteDrives | Where-Object { [string]$_.Name -match '^[A-Za-z0-9]{3}$' })
+    if ($drives.Count -eq 1) { return $drives[0] }
+    return $null
+}
+
+function Get-DiscoveryProperty {
+    param($Object, [string]$Name)
+    if ($null -eq $Object) { return '' }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property -or $null -eq $property.Value) { return '' }
+    return ([string]$property.Value).Trim()
+}
+
+function Get-DriveRoot {
+    param($Drive)
+    return (Get-DiscoveryProperty -Object $Drive -Name 'Root').TrimEnd('\')
+}
+
+function Get-RegistryDiscoveryValue {
+    param([Parameter(Mandatory)][string]$Path)
+    try {
+        return (Get-ItemProperty -LiteralPath $Path -ErrorAction Stop)
+    }
+    catch {
+        Write-Verbose ("Registry key was not read: {0}: {1}" -f $Path, $_.Exception.Message)
+        return $null
+    }
+}
+
+function Get-SavedConsoleConnection {
+    $mruPaths = @(
+        'Registry::HKEY_CURRENT_USER\Software\Microsoft\ConfigMgr10\AdminUI\MRU',
+        'Registry::HKEY_CURRENT_USER\Software\Microsoft\ConfigMgr10\Admin UI\MRU'
+    )
+    foreach ($mru in $mruPaths) {
+        $keys = @()
+        try {
+            $keys = @(Get-ChildItem -LiteralPath $mru -ErrorAction Stop)
+        }
+        catch {
+            Write-Verbose ("Registry key was not read: {0}: {1}" -f $mru, $_.Exception.Message)
+        }
+        $ordered = @($keys | Where-Object { $null -ne $_ } | Sort-Object -Property @{
+                Expression = {
+                    $child = Get-DiscoveryProperty -Object $_ -Name 'PSChildName'
+                    if ($child -match '^\d{1,8}$') { [int]$child } else { [int]::MaxValue }
+                }
+            })
+        foreach ($key in $ordered) {
+            $child = Get-DiscoveryProperty -Object $key -Name 'PSChildName'
+            if (-not $child) { continue }
+            $path = $mru + '\' + $child
+            $entry = Get-RegistryDiscoveryValue -Path $path
+            $server = Get-DiscoveryProperty -Object $entry -Name 'ServerName'
+            if ($server) {
+                $site = Get-DiscoveryProperty -Object $entry -Name 'SiteCode'
+                if ($site -notmatch '^[A-Za-z0-9]{3}$') { $site = '' }
+                return [pscustomobject]@{ Provider = $server.TrimEnd('\'); SiteCode = $site.ToUpperInvariant(); Source = $path }
+            }
+        }
+    }
+
+    $machinePaths = @(
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\ConfigMgr10\AdminUI\Connection',
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\ConfigMgr10\AdminUI\Connection'
+    )
+    foreach ($path in $machinePaths) {
+        $entry = Get-RegistryDiscoveryValue -Path $path
+        $server = Get-DiscoveryProperty -Object $entry -Name 'Server'
+        if ($server) {
+            return [pscustomobject]@{ Provider = $server.TrimEnd('\'); SiteCode = ''; Source = $path }
+        }
+    }
+    return $null
+}
+
+function Import-DiscoveryCmModule {
+    if (Get-Module -Name ConfigurationManager) { return }
+    if (Get-Command -Name Import-CmModule -ErrorAction SilentlyContinue) {
+        Import-CmModule
+    }
+}
+
 function Get-DiscoveredProvider {
     param(
         [AllowEmptyString()][string]$ProviderMachineName,
-        [AllowEmptyString()][string]$SqlServer
+        [AllowEmptyString()][string]$SqlServer,
+        [AllowEmptyString()][string]$SessionProvider,
+        [switch]$SkipModuleImport
     )
     if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) { return $ProviderMachineName.Trim() }
     foreach ($name in @('APP_PACKAGER_CM_PROVIDER', 'SUITE_CM_PROVIDER')) {
         $value = [Environment]::GetEnvironmentVariable($name)
-        if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim() }
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+            Write-ProviderDiscovery ('SMS Provider from {0}: {1}' -f $name, $value.Trim())
+            return $value.Trim()
+        }
     }
-    $drives = @(Get-CmSiteDrives)
-    if ($drives.Count -eq 1 -and -not [string]::IsNullOrWhiteSpace([string]$drives[0].Root)) {
-        return ([string]$drives[0].Root).TrimEnd('\')
+
+    if (-not [string]::IsNullOrWhiteSpace($SessionProvider)) {
+        Write-ProviderDiscovery ('SMS Provider from the main session site drive: {0}' -f $SessionProvider.Trim())
+        return $SessionProvider.Trim()
     }
-    if (-not [string]::IsNullOrWhiteSpace($SqlServer)) { return $SqlServer.Trim() }
-    return $env:COMPUTERNAME
+    $root = Get-DriveRoot -Drive (Get-DiscoveryDrive)
+    if ($root) {
+        Write-ProviderDiscovery ('SMS Provider from the ConfigMgr site drive: {0}' -f $root)
+        return $root
+    }
+
+    if (-not $SkipModuleImport) {
+        try {
+            Import-DiscoveryCmModule
+        }
+        catch {
+            Write-ProviderDiscovery ('Configuration Manager module was not loaded during provider discovery: {0}' -f $_.Exception.Message)
+        }
+    }
+    $root = Get-DriveRoot -Drive (Get-DiscoveryDrive)
+    if ($root) {
+        Write-ProviderDiscovery ('SMS Provider from the ConfigMgr site drive: {0}' -f $root)
+        return $root
+    }
+
+    $saved = Get-SavedConsoleConnection
+    if ($null -ne $saved -and $saved.Provider) {
+        Write-ProviderDiscovery ('SMS Provider from the saved ConfigMgr console connection ({0}): {1}' -f $saved.Source, $saved.Provider)
+        return [string]$saved.Provider
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($SqlServer)) {
+        Write-ProviderDiscovery ('No SMS Provider was found. Using the SQL Server you entered: {0}' -f $SqlServer.Trim())
+        return $SqlServer.Trim()
+    }
+    Write-ProviderDiscovery 'No SMS Provider was found. Type the SMS Provider server name in the Provider field. WMI discovery will be skipped until a provider is available.'
+    return ''
 }
 
 function Get-DiscoveredSiteCode {
@@ -863,6 +1013,11 @@ function Get-DiscoveredSiteCode {
     }
 
     if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) {
+        $saved = Get-SavedConsoleConnection
+        if ($null -ne $saved -and $saved.SiteCode -and $saved.Provider -eq $ProviderMachineName.Trim().TrimEnd('\')) {
+            Write-ProviderDiscovery ('Site code from the saved ConfigMgr console connection: {0}' -f $saved.SiteCode)
+            return [string]$saved.SiteCode
+        }
         try {
             $locations = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace 'root\sms' -ClassName 'SMS_ProviderLocation' -OperationTimeoutSec 30 -ErrorAction Stop)
             $local = @($locations | Where-Object { $_.ProviderForLocalSite -eq $true })
@@ -951,9 +1106,25 @@ function Get-DiscoveredSqlSettings {
 
 if ($MyInvocation.InvocationName -eq '.') { return }
 
+$initialDrive = Get-DiscoveryDrive
+$script:initialSessionConnection = @{ SiteCode = ''; Provider = '' }
+if ($InitialSessionSiteCode.Trim() -match '^[A-Za-z0-9]{3}$') {
+    $script:initialSessionConnection = @{ SiteCode = $InitialSessionSiteCode.Trim(); Provider = $InitialSessionProvider.Trim() }
+}
+if ($null -ne $initialDrive) {
+    $script:initialSessionConnection = @{ SiteCode = [string]$initialDrive.Name; Provider = (Get-DriveRoot -Drive $initialDrive) }
+}
+
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne [System.Threading.ApartmentState]::STA) {
     $exe = (Get-Process -Id $PID).Path
-    Start-Process -FilePath $exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"{0}"' -f $PSCommandPath))
+    $relaunchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"{0}"' -f $PSCommandPath))
+    if ($script:initialSessionConnection.SiteCode -match '^[A-Za-z0-9]{3}$' -and $script:initialSessionConnection.Provider -notmatch '"') {
+        $relaunchArgs += @('-InitialSessionSiteCode', [string]$script:initialSessionConnection.SiteCode)
+        if ($script:initialSessionConnection.Provider) {
+            $relaunchArgs += @('-InitialSessionProvider', ('"{0}"' -f $script:initialSessionConnection.Provider))
+        }
+    }
+    Start-Process -FilePath $exe -ArgumentList $relaunchArgs
     return
 }
 
@@ -1081,32 +1252,77 @@ $script:worker = {
 
         if ($kind -eq 'Prefill') {
             $prefill = @{ SiteCode = ''; Provider = ''; SqlServer = ''; DatabaseName = '' }
+            $importWatch = [System.Diagnostics.Stopwatch]::StartNew()
+            try {
+                if (Get-Module -Name ConfigurationManager) {
+                    Write-CreatorLog -Stage -Message 'Loading the Configuration Manager module for startup discovery.'
+                }
+                Import-CmModule
+            }
+            catch {
+                Write-CreatorLog ('Configuration Manager module was not loaded at startup: {0}. Checking the saved console connection.' -f $_.Exception.Message)
+            }
+            Write-CreatorLog ('Startup Configuration Manager module import finished in {0:N1} s.' -f $importWatch.Elapsed.TotalSeconds)
+
             $provider = Get-CreatorJobValue -Job $Job -Key 'Provider'
-            if (-not $provider) { $provider = Get-CreatorJobValue -Job $Job -Key 'SessionProvider' }
+            $sessionSite = Get-CreatorJobValue -Job $Job -Key 'SessionSiteCode'
+            $sessionProvider = Get-CreatorJobValue -Job $Job -Key 'SessionProvider'
+            $drive = Get-DiscoveryDrive
+            $driveSite = ''
+            $driveProvider = ''
+            if ($null -ne $drive) {
+                $driveSite = [string]$drive.Name
+                $driveProvider = Get-DriveRoot -Drive $drive
+                Write-CreatorLog ('Configuration Manager site drive: {0}; SMS Provider: {1}.' -f $driveSite, $driveProvider)
+            }
+            $site = ''
+            if ($provider) {
+                Write-CreatorLog ('Using the SMS Provider entered in the window: {0}' -f $provider)
+                if ($sessionSite -and (-not $sessionProvider -or $sessionProvider -eq $provider)) { $site = $sessionSite }
+                elseif ($driveSite -and (-not $driveProvider -or $driveProvider -eq $provider)) { $site = $driveSite }
+            }
+            elseif ($sessionSite -or $sessionProvider) {
+                $site = $sessionSite
+                $provider = $sessionProvider
+                Write-CreatorLog ('Using the main session site drive. Site code: {0}; SMS Provider: {1}.' -f $site, $provider)
+                if (-not $provider -and $driveProvider -and (-not $site -or $site -eq $driveSite)) {
+                    $provider = $driveProvider
+                }
+            }
+            elseif ($driveSite) {
+                $site = $driveSite
+                $provider = $driveProvider
+            }
+
             if (-not $provider) {
                 Write-CreatorLog -Stage -Message 'Discovering the SMS Provider.'
-                $provider = Get-DiscoveredProvider -ProviderMachineName '' -SqlServer ''
+                $provider = [string](Get-DiscoveredProvider -ProviderMachineName '' -SqlServer '')
             }
             $prefill.Provider = [string]$provider
-            Write-CreatorLog ('SMS Provider: {0}' -f $provider)
             try {
-                $site = Get-CreatorJobValue -Job $Job -Key 'SessionSiteCode'
                 if ($site) {
-                    Write-CreatorLog ('Using site code {0} from the console session.' -f $site)
+                    Write-CreatorLog ('Using site code {0} from the ConfigMgr site drive.' -f $site)
                 }
                 else {
                     Write-CreatorLog -Stage -Message 'Discovering the site code.'
                     $site = Get-DiscoveredSiteCode -SiteCode '' -ProviderMachineName $provider
                 }
                 $prefill.SiteCode = [string]$site
-                Write-CreatorLog -Stage -Message ('Discovering SQL Server and database for site {0}.' -f $site)
-                $settings = Get-DiscoveredSqlSettings -SqlServer '' -DatabaseName '' -DatabaseSpecified $false -SiteCode $site -ProviderMachineName $provider
-                $prefill.SqlServer = [string]$settings.SqlServer
-                $prefill.DatabaseName = [string]$settings.DatabaseName
-                Write-CreatorLog ('SQL Server: {0}; database: {1}.' -f $prefill.SqlServer, $prefill.DatabaseName)
+                if ($provider) {
+                    Write-CreatorLog -Stage -Message ('Discovering SQL Server and database for site {0}.' -f $site)
+                    $settings = Get-DiscoveredSqlSettings -SqlServer '' -DatabaseName '' -DatabaseSpecified $false -SiteCode $site -ProviderMachineName $provider
+                    $prefill.SqlServer = [string]$settings.SqlServer
+                    $prefill.DatabaseName = [string]$settings.DatabaseName
+                    Write-CreatorLog ('SQL Server: {0}; database: {1}.' -f $prefill.SqlServer, $prefill.DatabaseName)
+                }
             }
             catch {
-                Write-CreatorLog ('WARNING: Connection fields were not fully prefilled: {0}' -f $_.Exception.Message)
+                if ($provider) {
+                    Write-CreatorLog ('WARNING: Connection fields were not fully prefilled: {0}' -f $_.Exception.Message)
+                }
+                else {
+                    Write-CreatorLog 'Startup discovery could not find the site without an SMS Provider. Enter the SMS Provider in the Provider field.'
+                }
             }
             $State.Result = $prefill
         }
@@ -1115,6 +1331,7 @@ $script:worker = {
             $sql = Get-CreatorJobValue -Job $Job -Key 'SqlServer'
             $database = Get-CreatorJobValue -Job $Job -Key 'DatabaseName'
             $provider = Get-CreatorJobValue -Job $Job -Key 'Provider'
+            $providerDiscoveryAttempted = $false
 
             if ($site -and $sql -and $database) {
                 Write-CreatorLog ('Site code, SQL Server and database are filled. Skipping connection discovery.')
@@ -1125,10 +1342,21 @@ $script:worker = {
             else {
                 if (-not $provider) {
                     Write-CreatorLog -Stage -Message 'Discovering the SMS Provider.'
-                    $provider = Get-DiscoveredProvider -ProviderMachineName '' -SqlServer $sql
+                    $providerDiscoveryAttempted = $true
+                    $provider = [string](Get-DiscoveredProvider -ProviderMachineName '' -SqlServer $sql -SessionProvider (Get-CreatorJobValue -Job $Job -Key 'SessionProvider'))
                 }
-                Write-CreatorLog ('SMS Provider: {0}' -f $provider)
-                if (-not $site) { Write-CreatorLog -Stage -Message 'Discovering the site code.' }
+                if ($provider) { Write-CreatorLog ('SMS Provider: {0}' -f $provider) }
+                if (-not $site) {
+                    $sessionSite = Get-CreatorJobValue -Job $Job -Key 'SessionSiteCode'
+                    $sessionProvider = Get-CreatorJobValue -Job $Job -Key 'SessionProvider'
+                    if ($sessionSite -and (-not $provider -or -not $sessionProvider -or $provider -eq $sessionProvider)) {
+                        $site = $sessionSite
+                        Write-CreatorLog ('Using site code {0} from the main session site drive.' -f $site)
+                    }
+                    else {
+                        Write-CreatorLog -Stage -Message 'Discovering the site code.'
+                    }
+                }
                 $Job.SiteCode = Get-DiscoveredSiteCode -SiteCode $site -ProviderMachineName $provider
                 Write-CreatorLog ('Site code: {0}' -f $Job.SiteCode)
                 if ($kind -in @('Discover', 'Preview')) {
@@ -1142,15 +1370,15 @@ $script:worker = {
                 }
             }
 
-            if (-not $provider) {
-                if ($Job.ContainsKey('SqlServer') -and -not [string]::IsNullOrWhiteSpace([string]$Job.SqlServer)) {
-                    $provider = [string]$Job.SqlServer
+            if (-not $provider -and -not $providerDiscoveryAttempted) {
+                if ($kind -in @('Discover', 'Preview')) {
+                    $provider = [string](Get-DiscoveredProvider -ProviderMachineName '' -SqlServer (Get-CreatorJobValue -Job $Job -Key 'SqlServer') -SessionProvider (Get-CreatorJobValue -Job $Job -Key 'SessionProvider') -SkipModuleImport)
                 }
                 else {
-                    $provider = [string]$env:COMPUTERNAME
+                    $provider = [string](Get-DiscoveredProvider -ProviderMachineName '' -SqlServer (Get-CreatorJobValue -Job $Job -Key 'SqlServer') -SessionProvider (Get-CreatorJobValue -Job $Job -Key 'SessionProvider'))
                 }
             }
-            $Job.Provider = $provider
+            $Job.Provider = [string]$provider
             $State.Connection = @{
                 SiteCode = Get-CreatorJobValue -Job $Job -Key 'SiteCode'
                 SqlServer = Get-CreatorJobValue -Job $Job -Key 'SqlServer'
@@ -1294,6 +1522,21 @@ function Update-CreatorCleanup {
     }
 }
 
+function Get-CreatorSessionConnection {
+    $sessionSite = ''
+    $sessionProvider = ''
+    $drive = Get-DiscoveryDrive
+    if ($null -ne $drive) {
+        $sessionSite = [string]$drive.Name
+        $sessionProvider = Get-DriveRoot -Drive $drive
+    }
+    $initial = Get-Variable -Name initialSessionConnection -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if (-not $sessionSite -and $null -ne $initial) {
+        return $initial
+    }
+    return @{ SiteCode = $sessionSite; Provider = $sessionProvider }
+}
+
 function Start-UiWork {
     param([hashtable]$Job)
     if ($null -ne $script:work -and [string]$script:work.Job.Kind -eq 'Prefill' -and [string]$Job.Kind -ne 'Prefill') {
@@ -1310,6 +1553,12 @@ function Start-UiWork {
                 return
             }
         }
+    }
+
+    $mainSession = Get-CreatorSessionConnection
+    if (-not (Get-CreatorJobValue -Job $Job -Key 'SessionSiteCode') -and -not (Get-CreatorJobValue -Job $Job -Key 'SessionProvider')) {
+        $Job['SessionSiteCode'] = [string]$mainSession.SiteCode
+        $Job['SessionProvider'] = [string]$mainSession.Provider
     }
 
     $state = [hashtable]::Synchronized(@{
@@ -1645,20 +1894,9 @@ $ui.BtnCancel.Add_Click({ Stop-UiWork })
 $window.Add_ContentRendered({
         try {
             # This only reads drives that already exist in this session. Network discovery runs in the background.
-            $sessionSite = ''
-            $sessionProvider = ''
-            $location = Get-Location
-            if ($location.Drive -and $location.Drive.Provider -and $location.Drive.Provider.Name -eq 'CMSite') {
-                $sessionSite = [string]$location.Drive.Name
-                $sessionProvider = ([string]$location.Drive.Root).TrimEnd('\')
-            }
-            else {
-                $drives = @(Get-CmSiteDrives | Where-Object { $_.Name -match '^[A-Za-z0-9]{3}$' })
-                if ($drives.Count -eq 1) {
-                    $sessionSite = [string]$drives[0].Name
-                    $sessionProvider = ([string]$drives[0].Root).TrimEnd('\')
-                }
-            }
+            $session = Get-CreatorSessionConnection
+            $sessionSite = [string]$session.SiteCode
+            $sessionProvider = [string]$session.Provider
             if ($null -eq $script:work) {
                 Start-UiWork -Job @{
                     Kind = 'Prefill'

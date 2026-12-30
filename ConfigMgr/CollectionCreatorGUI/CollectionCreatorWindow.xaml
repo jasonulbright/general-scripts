@@ -38,7 +38,7 @@
                         <TextBox x:Name="TxtSqlServer" />
                         <TextBlock Text="Database" />
                         <TextBox x:Name="TxtDatabase" Text="" />
-                        <TextBlock Text="Provider for the CM drive (empty uses the SQL Server)" />
+                        <TextBlock Text="Provider for the CM drive (empty to discover)" />
                         <TextBox x:Name="TxtProvider" />
                         <TextBlock Text="Discovery name filter (SQL LIKE)" />
                         <TextBox x:Name="TxtDiscoverFilter" Text="%" />

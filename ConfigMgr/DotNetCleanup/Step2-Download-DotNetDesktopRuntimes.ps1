@@ -50,22 +50,167 @@ function Get-CmSiteDrives {
     return @(Get-PSDrive -PSProvider CMSite -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
 }
 
+function Write-ProviderDiscovery {
+    param(
+        [Parameter(Mandatory)][string]$Message
+    )
+    if ($Message -like 'No SMS Provider was found.*' -or $Message -like 'Configuration Manager module was not loaded*') {
+        Write-Warning $Message
+    }
+    else {
+        Write-Host $Message
+    }
+}
+
+function Get-DiscoveryDrive {
+    $location = Get-Location
+    if ($location -and $location.PSObject.Properties['Drive'] -and $location.Drive) {
+        $drive = $location.Drive
+        if ($drive.PSObject.Properties['Provider'] -and $drive.Provider -and [string]$drive.Provider.Name -eq 'CMSite' -and [string]$drive.Name -match '^[A-Za-z0-9]{3}$') {
+            return $drive
+        }
+    }
+    $drives = @(Get-CmSiteDrives | Where-Object { [string]$_.Name -match '^[A-Za-z0-9]{3}$' })
+    if ($drives.Count -eq 1) { return $drives[0] }
+    return $null
+}
+
+function Get-DiscoveryProperty {
+    param($Object, [string]$Name)
+    if ($null -eq $Object) { return '' }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property -or $null -eq $property.Value) { return '' }
+    return ([string]$property.Value).Trim()
+}
+
+function Get-DriveRoot {
+    param($Drive)
+    return (Get-DiscoveryProperty -Object $Drive -Name 'Root').TrimEnd('\')
+}
+
+function Get-RegistryDiscoveryValue {
+    param([Parameter(Mandatory)][string]$Path)
+    try {
+        return (Get-ItemProperty -LiteralPath $Path -ErrorAction Stop)
+    }
+    catch {
+        Write-Verbose ("Registry key was not read: {0}: {1}" -f $Path, $_.Exception.Message)
+        return $null
+    }
+}
+
+function Get-SavedConsoleConnection {
+    $mruPaths = @(
+        'Registry::HKEY_CURRENT_USER\Software\Microsoft\ConfigMgr10\AdminUI\MRU',
+        'Registry::HKEY_CURRENT_USER\Software\Microsoft\ConfigMgr10\Admin UI\MRU'
+    )
+    foreach ($mru in $mruPaths) {
+        $keys = @()
+        try {
+            $keys = @(Get-ChildItem -LiteralPath $mru -ErrorAction Stop)
+        }
+        catch {
+            Write-Verbose ("Registry key was not read: {0}: {1}" -f $mru, $_.Exception.Message)
+        }
+        $ordered = @($keys | Where-Object { $null -ne $_ } | Sort-Object -Property @{
+                Expression = {
+                    $child = Get-DiscoveryProperty -Object $_ -Name 'PSChildName'
+                    if ($child -match '^\d{1,8}$') { [int]$child } else { [int]::MaxValue }
+                }
+            })
+        foreach ($key in $ordered) {
+            $child = Get-DiscoveryProperty -Object $key -Name 'PSChildName'
+            if (-not $child) { continue }
+            $path = $mru + '\' + $child
+            $entry = Get-RegistryDiscoveryValue -Path $path
+            $server = Get-DiscoveryProperty -Object $entry -Name 'ServerName'
+            if ($server) {
+                $site = Get-DiscoveryProperty -Object $entry -Name 'SiteCode'
+                if ($site -notmatch '^[A-Za-z0-9]{3}$') { $site = '' }
+                return [pscustomobject]@{ Provider = $server.TrimEnd('\'); SiteCode = $site.ToUpperInvariant(); Source = $path }
+            }
+        }
+    }
+
+    $machinePaths = @(
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\ConfigMgr10\AdminUI\Connection',
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\ConfigMgr10\AdminUI\Connection'
+    )
+    foreach ($path in $machinePaths) {
+        $entry = Get-RegistryDiscoveryValue -Path $path
+        $server = Get-DiscoveryProperty -Object $entry -Name 'Server'
+        if ($server) {
+            return [pscustomobject]@{ Provider = $server.TrimEnd('\'); SiteCode = ''; Source = $path }
+        }
+    }
+    return $null
+}
+
+function Import-DiscoveryCmModule {
+    if (Get-Module -Name ConfigurationManager) { return }
+    if (-not $env:SMS_ADMIN_UI_PATH) {
+        Write-Verbose 'SMS_ADMIN_UI_PATH is not set; skipping the Configuration Manager module during provider discovery.'
+        return
+    }
+    $psd1Path = (Split-Path $env:SMS_ADMIN_UI_PATH -Parent).TrimEnd('\') + '\ConfigurationManager.psd1'
+    Write-ProviderDiscovery -Message ('Importing Configuration Manager module from {0}.' -f $psd1Path)
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    Import-Module $psd1Path -ErrorAction Stop
+    Write-ProviderDiscovery ('Configuration Manager module imported in {0:N1} s.' -f $watch.Elapsed.TotalSeconds)
+}
+
 function Get-DiscoveredProvider {
     param(
         [AllowEmptyString()][string]$ProviderMachineName,
-        [AllowEmptyString()][string]$SqlServer
+        [AllowEmptyString()][string]$SqlServer,
+        [AllowEmptyString()][string]$SessionProvider,
+        [switch]$SkipModuleImport
     )
     if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) { return $ProviderMachineName.Trim() }
     foreach ($name in @('APP_PACKAGER_CM_PROVIDER', 'SUITE_CM_PROVIDER')) {
         $value = [Environment]::GetEnvironmentVariable($name)
-        if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim() }
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+            Write-ProviderDiscovery ('SMS Provider from {0}: {1}' -f $name, $value.Trim())
+            return $value.Trim()
+        }
     }
-    $drives = @(Get-CmSiteDrives)
-    if ($drives.Count -eq 1 -and -not [string]::IsNullOrWhiteSpace([string]$drives[0].Root)) {
-        return ([string]$drives[0].Root).TrimEnd('\')
+
+    if (-not [string]::IsNullOrWhiteSpace($SessionProvider)) {
+        Write-ProviderDiscovery ('SMS Provider from the main session site drive: {0}' -f $SessionProvider.Trim())
+        return $SessionProvider.Trim()
     }
-    if (-not [string]::IsNullOrWhiteSpace($SqlServer)) { return $SqlServer.Trim() }
-    return $env:COMPUTERNAME
+    $root = Get-DriveRoot -Drive (Get-DiscoveryDrive)
+    if ($root) {
+        Write-ProviderDiscovery ('SMS Provider from the ConfigMgr site drive: {0}' -f $root)
+        return $root
+    }
+
+    if (-not $SkipModuleImport) {
+        try {
+            Import-DiscoveryCmModule
+        }
+        catch {
+            Write-ProviderDiscovery ('Configuration Manager module was not loaded during provider discovery: {0}' -f $_.Exception.Message)
+        }
+    }
+    $root = Get-DriveRoot -Drive (Get-DiscoveryDrive)
+    if ($root) {
+        Write-ProviderDiscovery ('SMS Provider from the ConfigMgr site drive: {0}' -f $root)
+        return $root
+    }
+
+    $saved = Get-SavedConsoleConnection
+    if ($null -ne $saved -and $saved.Provider) {
+        Write-ProviderDiscovery ('SMS Provider from the saved ConfigMgr console connection ({0}): {1}' -f $saved.Source, $saved.Provider)
+        return [string]$saved.Provider
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($SqlServer)) {
+        Write-ProviderDiscovery ('No SMS Provider was found. Using the SQL Server you entered: {0}' -f $SqlServer.Trim())
+        return $SqlServer.Trim()
+    }
+    Write-ProviderDiscovery 'No SMS Provider was found. Specify the SMS Provider with -ProviderMachineName. WMI discovery will be skipped until a provider is available.'
+    return ''
 }
 
 function Get-DiscoveredSiteCode {
@@ -88,6 +233,11 @@ function Get-DiscoveredSiteCode {
     }
 
     if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) {
+        $saved = Get-SavedConsoleConnection
+        if ($null -ne $saved -and $saved.SiteCode -and $saved.Provider -eq $ProviderMachineName.Trim().TrimEnd('\')) {
+            Write-ProviderDiscovery ('Site code from the saved ConfigMgr console connection: {0}' -f $saved.SiteCode)
+            return [string]$saved.SiteCode
+        }
         try {
             $locations = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace 'root\sms' -ClassName 'SMS_ProviderLocation' -OperationTimeoutSec 30 -ErrorAction Stop)
             $local = @($locations | Where-Object { $_.ProviderForLocalSite -eq $true })

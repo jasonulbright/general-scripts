@@ -32,15 +32,25 @@ Site code, in this order:
 2. The current location, when it is a ConfigMgr site drive
 3. The only ConfigMgr site drive in the session
 4. `SUITE_CM_SITECODE` or `APP_PACKAGER_SITE`
-5. WMI on the SMS Provider, `root\sms`, class `SMS_ProviderLocation`, preferring `ProviderForLocalSite`
+5. The `SiteCode` saved by the ConfigMgr console in the registry, when the saved server matches the selected provider
+6. WMI on the SMS Provider, `root\sms`, class `SMS_ProviderLocation`, preferring `ProviderForLocalSite`
 
 SMS Provider, in this order:
 
 1. `-ProviderMachineName`
 2. `APP_PACKAGER_CM_PROVIDER` or `SUITE_CM_PROVIDER`
-3. The root of the only ConfigMgr site drive
-4. `-SqlServer`, when it was passed
-5. This computer name
+3. The root of the current ConfigMgr site drive, or of the only ConfigMgr site drive
+4. The root of the site drive created by importing the Configuration Manager module from `SMS_ADMIN_UI_PATH`
+5. The ConfigMgr console's saved connection in the registry
+6. `-SqlServer`, only when it was passed (Steps 3 and 4)
+
+The scripts never use the local computer name as a fallback. If no provider is found, the provider remains blank and the script warns that `-ProviderMachineName` is needed. WMI discovery is skipped when there is no provider.
+
+The saved console connection is read in this order:
+
+1. `HKCU:\Software\Microsoft\ConfigMgr10\AdminUI\MRU\<n>`, value `ServerName`, starting with the lowest number (`1` is the most recent connection). The matching `SiteCode` value is also used when no site drive is available. The older `Admin UI` path with a space is checked if this path has no connection.
+2. `HKLM:\SOFTWARE\WOW6432Node\Microsoft\ConfigMgr10\AdminUI\Connection`, value `Server`.
+3. `HKLM:\SOFTWARE\Microsoft\ConfigMgr10\AdminUI\Connection`, value `Server`.
 
 SQL Server and database, in this order:
 
