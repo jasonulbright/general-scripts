@@ -14,13 +14,13 @@ The window is [CollectionCreatorWindow.xaml](CollectionCreatorWindow.xaml). Disc
 
 | Field | Default |
 |-------|---------|
-| Site code | `MCM` |
+| Site code | discovered in the background |
 | SQL Server | empty |
-| Database | `CM_DB` |
+| Database | discovered in the background |
 | Provider for the CM drive | empty, which uses the SQL Server |
 | Discovery name filter | `%`, matched against `ARPDisplayName0` |
 
-Discover reads `v_GS_INSTALLED_SOFTWARE` joined to `v_GS_COMPUTER_SYSTEM`, and counts distinct devices for each ARP display name. It also reads `ProductVersion0` when that column is available. The version shown in the grid is the version in the ARP display name, or `ProductVersion0` when the name has no version.
+Discover reads `v_GS_INSTALLED_SOFTWARE` directly and counts distinct devices for each ARP display name. It includes software inventory from devices that have no computer system inventory record. It also reads `ProductVersion0`; if that column is missing, it runs the query without that column and logs the fallback. Discover uses only SQL and does not load the Configuration Manager module. The version shown in the grid is the version in the ARP display name, or `ProductVersion0` when the name has no version.
 
 ## Grid
 
@@ -51,7 +51,7 @@ The list is built from the versions discovered at that time. A version that appe
 
 ## Preview, dry run, and existing collections
 
-**Preview** lists each planned collection, its status, and the versions in its rule. Select a row to see the full WQL.
+**Preview** lists each planned collection, its status, and the versions in its rule. It checks only the planned names, in batches of up to 500, with a filtered SQL query on `v_Collection.Name`. If that query fails, it checks each planned name with `Get-CMDeviceCollection -Name`. Select a row to see the full WQL.
 
 **Dry run** is on by default. A dry run reports what it would create, refresh, or deploy, and changes nothing.
 
@@ -59,7 +59,7 @@ A collection that already exists is marked **Already exists** and is skipped.
 
 | Field | Default |
 |-------|---------|
-| Limiting collection | `All Systems`, the Step 1 default. The list is filled with the device collections after Discover. |
+| Limiting collection | `All Systems`, the Step 1 default. Type the exact name of the device collection. The window never lists all collections. Create looks up only the name entered. |
 | Target folder | `DeviceCollection\Inventory\.NET Runtimes`, the Step 1 default |
 | Refresh every (days) | 7 |
 
@@ -92,7 +92,11 @@ This applies to a selected LT collection. The helper looks for one ConfigMgr app
 
 ## Log
 
-The log pane shows each step. The same lines are written to `%TEMP%\CollectionCreatorGui.log`.
+The log pane shows progress while a run is active. The background worker writes each line immediately to `%TEMP%\CollectionCreatorGui.log`, with a timestamp and elapsed seconds, so the file shows where a run stopped even if it hangs. Software rows are logged every 1,000 rows. If one step runs for 60 seconds, the log warns about it, and the warning repeats every 60 seconds.
+
+**Cancel** stops the current run and resets the window. Cancelling Create, Refresh rules, or a deployment does not undo changes that were already made.
+
+SQL connections time out after 15 seconds. SQL queries time out after 600 seconds. WMI discovery calls time out after 30 seconds, and their failures are written to the log.
 
 ## Not verified
 
@@ -100,7 +104,7 @@ This proof of concept has not been run on Windows, on Windows PowerShell 5.1, or
 
 ## Connection fields
 
-Site code, SQL Server, database, and provider can be left blank. On startup the window tries to fill them. Discover also fills a blank site code or SQL Server before it queries.
+Site code, SQL Server, database, and provider can be left blank. After the window appears, a background run fills the connection fields. Discover also fills a blank site code, SQL Server, or database before it queries. When site code, SQL Server, and database are all filled, the run skips connection discovery.
 
 The site code comes from the current ConfigMgr site drive, the only site drive, `SUITE_CM_SITECODE` or `APP_PACKAGER_SITE`, or WMI `SMS_ProviderLocation` on the SMS Provider.
 

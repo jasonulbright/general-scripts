@@ -42,7 +42,10 @@
                         <TextBox x:Name="TxtProvider" />
                         <TextBlock Text="Discovery name filter (SQL LIKE)" />
                         <TextBox x:Name="TxtDiscoverFilter" Text="%" />
-                        <Button x:Name="BtnDiscover" Content="Discover" HorizontalAlignment="Left" />
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="BtnDiscover" Content="Discover" />
+                            <Button x:Name="BtnCancel" Content="Cancel" IsEnabled="False" />
+                        </StackPanel>
                     </StackPanel>
                 </GroupBox>
 
@@ -57,7 +60,7 @@
                             <ComboBoxItem Content="GT" />
                         </ComboBox>
                         <TextBlock Text="Limiting collection" />
-                        <ComboBox x:Name="CmbLimiting" IsEditable="True" Text="All Systems" />
+                        <TextBox x:Name="TxtLimiting" Text="All Systems" />
                         <TextBlock Text="Target folder" />
                         <TextBox x:Name="TxtFolder" Text="DeviceCollection\Inventory\.NET Runtimes" />
                         <TextBlock Text="Refresh every (days)" />

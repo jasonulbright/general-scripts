@@ -3,7 +3,6 @@
 param(
 [string]$SqlServer,
 
-[Alias('ProviderMachineName')]
 [string]$ProviderMachineName,
 
 [string]$DatabaseName,
@@ -90,14 +89,14 @@ function Get-DiscoveredSiteCode {
 
     if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) {
         try {
-            $locations = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace 'root\sms' -ClassName 'SMS_ProviderLocation' -ErrorAction Stop)
+            $locations = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace 'root\sms' -ClassName 'SMS_ProviderLocation' -OperationTimeoutSec 30 -ErrorAction Stop)
             $local = @($locations | Where-Object { $_.ProviderForLocalSite -eq $true })
             if ($local.Count -eq 0) { $local = $locations }
             $codes = @($local | ForEach-Object { [string]$_.SiteCode } | Where-Object { $_ -match '^[A-Za-z0-9]{3}$' } | Select-Object -Unique)
             if ($codes.Count -ge 1) { return $codes[0].ToUpperInvariant() }
         }
         catch {
-            Write-Verbose ("Site code lookup on {0} failed: {1}" -f $ProviderMachineName, $_.Exception.Message)
+            Write-Warning ("Site code lookup on {0} failed: {1}" -f $ProviderMachineName, $_.Exception.Message)
         }
     }
     throw 'The site code could not be discovered. Pass -SiteCode, or run from the ConfigMgr console PowerShell session, or pass -ProviderMachineName so the site code can be read from the SMS Provider.'
@@ -140,7 +139,7 @@ function Get-DiscoveredSqlSettings {
             }
         }
         catch {
-            Write-Verbose ("Get-CMSiteRole did not return the SQL Server: {0}" -f $_.Exception.Message)
+            Write-Warning ("Get-CMSiteRole did not return the SQL Server: {0}" -f $_.Exception.Message)
         }
         finally {
             Set-Location -LiteralPath $previous.Path -ErrorAction SilentlyContinue
@@ -149,7 +148,7 @@ function Get-DiscoveredSqlSettings {
 
     if (($needSql -or $needDatabase) -and -not [string]::IsNullOrWhiteSpace($ProviderMachineName) -and -not [string]::IsNullOrWhiteSpace($SiteCode)) {
         try {
-            $definitions = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace ('root\sms\site_' + $SiteCode) -ClassName 'SMS_SCI_SiteDefinition' -ErrorAction Stop)
+            $definitions = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace ('root\sms\site_' + $SiteCode) -ClassName 'SMS_SCI_SiteDefinition' -OperationTimeoutSec 30 -ErrorAction Stop)
             foreach ($definition in $definitions) {
                 if ($needSql -and $definition.PSObject.Properties['SQLServerName'] -and -not [string]::IsNullOrWhiteSpace([string]$definition.SQLServerName)) {
                     $sql = ([string]$definition.SQLServerName).Trim()
@@ -162,7 +161,7 @@ function Get-DiscoveredSqlSettings {
             }
         }
         catch {
-            Write-Verbose ("Site definition lookup failed: {0}" -f $_.Exception.Message)
+            Write-Warning ("Site definition lookup failed: {0}" -f $_.Exception.Message)
         }
     }
 
@@ -220,17 +219,20 @@ AND sw.ARPDisplayName0 <> ''
 ORDER BY sw.ARPDisplayName0;
 "@
 
-$connString = "Server=$SqlServer;Database=$DatabaseName;Integrated Security=True;TrustServerCertificate=True;"
+$connString = "Server=$SqlServer;Database=$DatabaseName;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=15;"
 $rawNames = [System.Collections.Generic.List[string]]::new()
 
 $conn = [System.Data.SqlClient.SqlConnection]::new($connString)
 try {
 $cmd = $conn.CreateCommand()
+$cmd.CommandTimeout = 600
 $cmd.CommandText = $sql
 $param = $cmd.Parameters.Add('@NameFilter',
 [System.Data.SqlDbType]::NVarChar, 256)
 $param.Value = $NameFilter
 
+Write-Host ("Opening SQL connection to {0}, database {1}; running the inventory query (command timeout 600 s)." -f $SqlServer, $DatabaseName)
+$sqlWatch = [System.Diagnostics.Stopwatch]::StartNew()
 $conn.Open()
 $reader = $cmd.ExecuteReader()
 try {
@@ -245,6 +247,7 @@ $reader.Close()
 finally {
 $conn.Dispose()
 }
+Write-Host ("Inventory query returned {0} runtime names in {1:N1} s." -f $rawNames.Count, $sqlWatch.Elapsed.TotalSeconds)
 
 # 2. Hashtable dedup + regex filtering (same parsing approach as collection creation)
 $seenTargets = @{}

@@ -62,7 +62,7 @@ Creates a collection named exactly `<ARP display name>` for each distinct `ARPDi
 | `-SqlServer` | discovered when omitted |
 | `-ProviderMachineName` | discovered when omitted; the SMS Provider used for WMI and for a new site drive |
 | `-DatabaseName` | discovered when omitted; otherwise `CM_<site code>` |
-| `-LimitingCollectionName` | `All Systems` |
+| `-LimitingCollectionName` | `All Systems`; type the exact name. Step 1 looks up only this collection and stops if it does not exist |
 | `-CollectionFolderPath` | `DeviceCollection\Inventory\.NET Runtimes` |
 | `-RefreshDays` | 7 |
 | `-NameFilter` | `Microsoft Windows Desktop Runtime - %` |
@@ -218,3 +218,11 @@ The scripts were not run against a ConfigMgr site or Windows PowerShell 5.1.
 - Site drive paths are built as `"$($SiteCode):\"`, including `Set-Location` and `Move-CMObject -FolderPath`. The earlier site-drive variable assignment was removed.
 - Step 1 prompted for `-SiteCode`, and Step 2 prompted for `-SqlServer`, because those parameters were mandatory. They are optional now and are discovered as described above.
 - File paths are read and written through `FileSystem::` or without `Join-Path`, so a session that is on the site drive can still use a local or UNC folder.
+
+## Query scope and timeouts
+
+- Step 1 and the GUI never list all collections. They check only the planned collection names and the one limiting collection.
+- Step 3 looks up each application by its exact name.
+- Step 4 reads only applications whose names start with `Microsoft Windows Desktop Runtime - `, using `-Fast`, and looks up each target collection and deployment by name.
+- Steps 1 and 2 set a SQL connect timeout of 15 seconds and a command timeout of 600 seconds, and print the query duration.
+- WMI discovery calls in Steps 1 to 4 time out after 30 seconds and print a warning if they fail.

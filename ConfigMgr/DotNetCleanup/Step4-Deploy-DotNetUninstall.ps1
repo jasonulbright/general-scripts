@@ -65,7 +65,6 @@ param(
 
     [string]$SqlServer,
 
-    [Alias('ProviderMachineName')]
     [string]$ProviderMachineName,
 
     [ValidateNotNullOrEmpty()]
@@ -153,14 +152,14 @@ function Get-DiscoveredSiteCode {
 
     if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) {
         try {
-            $locations = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace 'root\sms' -ClassName 'SMS_ProviderLocation' -ErrorAction Stop)
+            $locations = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace 'root\sms' -ClassName 'SMS_ProviderLocation' -OperationTimeoutSec 30 -ErrorAction Stop)
             $local = @($locations | Where-Object { $_.ProviderForLocalSite -eq $true })
             if ($local.Count -eq 0) { $local = $locations }
             $codes = @($local | ForEach-Object { [string]$_.SiteCode } | Where-Object { $_ -match '^[A-Za-z0-9]{3}$' } | Select-Object -Unique)
             if ($codes.Count -ge 1) { return $codes[0].ToUpperInvariant() }
         }
         catch {
-            Write-Verbose ("Site code lookup on {0} failed: {1}" -f $ProviderMachineName, $_.Exception.Message)
+            Write-Warning ("Site code lookup on {0} failed: {1}" -f $ProviderMachineName, $_.Exception.Message)
         }
     }
     throw 'The site code could not be discovered. Pass -SiteCode, or run from the ConfigMgr console PowerShell session, or pass -ProviderMachineName so the site code can be read from the SMS Provider.'
@@ -203,7 +202,7 @@ function Get-DiscoveredSqlSettings {
             }
         }
         catch {
-            Write-Verbose ("Get-CMSiteRole did not return the SQL Server: {0}" -f $_.Exception.Message)
+            Write-Warning ("Get-CMSiteRole did not return the SQL Server: {0}" -f $_.Exception.Message)
         }
         finally {
             Set-Location -LiteralPath $previous.Path -ErrorAction SilentlyContinue
@@ -212,7 +211,7 @@ function Get-DiscoveredSqlSettings {
 
     if (($needSql -or $needDatabase) -and -not [string]::IsNullOrWhiteSpace($ProviderMachineName) -and -not [string]::IsNullOrWhiteSpace($SiteCode)) {
         try {
-            $definitions = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace ('root\sms\site_' + $SiteCode) -ClassName 'SMS_SCI_SiteDefinition' -ErrorAction Stop)
+            $definitions = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace ('root\sms\site_' + $SiteCode) -ClassName 'SMS_SCI_SiteDefinition' -OperationTimeoutSec 30 -ErrorAction Stop)
             foreach ($definition in $definitions) {
                 if ($needSql -and $definition.PSObject.Properties['SQLServerName'] -and -not [string]::IsNullOrWhiteSpace([string]$definition.SQLServerName)) {
                     $sql = ([string]$definition.SQLServerName).Trim()
@@ -225,7 +224,7 @@ function Get-DiscoveredSqlSettings {
             }
         }
         catch {
-            Write-Verbose ("Site definition lookup failed: {0}" -f $_.Exception.Message)
+            Write-Warning ("Site definition lookup failed: {0}" -f $_.Exception.Message)
         }
     }
 
@@ -430,7 +429,8 @@ $SiteCode = Get-DiscoveredSiteCode -SiteCode $SiteCode -ProviderMachineName $pro
 
     $pattern = '\AMicrosoft Windows Desktop Runtime - (?<version>[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?)\s+\((?<arch>x64|x86)\)\z'
     $apps = New-Object 'System.Collections.Generic.List[object]'
-    foreach ($app in @(Get-CMApplication -ErrorAction Stop)) {
+    Write-Host ('Looking up runtime applications...')
+    foreach ($app in @(Get-CMApplication -Name 'Microsoft Windows Desktop Runtime - *' -Fast -ErrorAction Stop)) {
         if ($null -eq $app) { continue }
         $name = [string]$app.LocalizedDisplayName
         $match = [regex]::Match($name, $pattern, 'IgnoreCase')
@@ -492,7 +492,7 @@ $SiteCode = Get-DiscoveredSiteCode -SiteCode $SiteCode -ProviderMachineName $pro
         Write-Host ('Collection             : {0}' -f $collectionName)
         try {
             Set-Location -Path "$($SiteCode):\" -ErrorAction Stop
-            $collections = @(Get-CMDeviceCollection -Name $collectionName -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
+            $collections = @(Get-CMDeviceCollection -Name $collectionName -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ -and [string]$_.Name -eq $collectionName })
             if ($collections.Count -eq 0) {
                 throw "Collection '$collectionName' was not found."
             }

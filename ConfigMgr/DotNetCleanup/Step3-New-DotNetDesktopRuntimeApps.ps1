@@ -76,7 +76,6 @@ param(
 
     [string]$SqlServer,
 
-    [Alias('ProviderMachineName')]
     [string]$ProviderMachineName,
 
     [Alias('StagedRoot', 'DownloadRoot')]
@@ -182,14 +181,14 @@ function Get-DiscoveredSiteCode {
 
     if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) {
         try {
-            $locations = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace 'root\sms' -ClassName 'SMS_ProviderLocation' -ErrorAction Stop)
+            $locations = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace 'root\sms' -ClassName 'SMS_ProviderLocation' -OperationTimeoutSec 30 -ErrorAction Stop)
             $local = @($locations | Where-Object { $_.ProviderForLocalSite -eq $true })
             if ($local.Count -eq 0) { $local = $locations }
             $codes = @($local | ForEach-Object { [string]$_.SiteCode } | Where-Object { $_ -match '^[A-Za-z0-9]{3}$' } | Select-Object -Unique)
             if ($codes.Count -ge 1) { return $codes[0].ToUpperInvariant() }
         }
         catch {
-            Write-Verbose ("Site code lookup on {0} failed: {1}" -f $ProviderMachineName, $_.Exception.Message)
+            Write-Warning ("Site code lookup on {0} failed: {1}" -f $ProviderMachineName, $_.Exception.Message)
         }
     }
     throw 'The site code could not be discovered. Pass -SiteCode, or run from the ConfigMgr console PowerShell session, or pass -ProviderMachineName so the site code can be read from the SMS Provider.'
@@ -232,7 +231,7 @@ function Get-DiscoveredSqlSettings {
             }
         }
         catch {
-            Write-Verbose ("Get-CMSiteRole did not return the SQL Server: {0}" -f $_.Exception.Message)
+            Write-Warning ("Get-CMSiteRole did not return the SQL Server: {0}" -f $_.Exception.Message)
         }
         finally {
             Set-Location -LiteralPath $previous.Path -ErrorAction SilentlyContinue
@@ -241,7 +240,7 @@ function Get-DiscoveredSqlSettings {
 
     if (($needSql -or $needDatabase) -and -not [string]::IsNullOrWhiteSpace($ProviderMachineName) -and -not [string]::IsNullOrWhiteSpace($SiteCode)) {
         try {
-            $definitions = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace ('root\sms\site_' + $SiteCode) -ClassName 'SMS_SCI_SiteDefinition' -ErrorAction Stop)
+            $definitions = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace ('root\sms\site_' + $SiteCode) -ClassName 'SMS_SCI_SiteDefinition' -OperationTimeoutSec 30 -ErrorAction Stop)
             foreach ($definition in $definitions) {
                 if ($needSql -and $definition.PSObject.Properties['SQLServerName'] -and -not [string]::IsNullOrWhiteSpace([string]$definition.SQLServerName)) {
                     $sql = ([string]$definition.SQLServerName).Trim()
@@ -254,7 +253,7 @@ function Get-DiscoveredSqlSettings {
             }
         }
         catch {
-            Write-Verbose ("Site definition lookup failed: {0}" -f $_.Exception.Message)
+            Write-Warning ("Site definition lookup failed: {0}" -f $_.Exception.Message)
         }
     }
 

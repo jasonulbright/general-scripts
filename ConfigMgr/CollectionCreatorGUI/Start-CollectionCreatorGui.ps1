@@ -19,6 +19,239 @@ param()
 
 Set-StrictMode -Version Latest
 
+function Add-CreatorLogFile {
+    param([string]$Path, $Lock, [string]$Line)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return }
+    try {
+        [System.Threading.Monitor]::Enter($Lock)
+        try {
+            [System.IO.File]::AppendAllText($Path, $Line + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))
+        }
+        finally {
+            [System.Threading.Monitor]::Exit($Lock)
+        }
+    }
+    catch {
+        Write-Verbose $_.Exception.Message
+    }
+}
+
+function Write-CreatorLog {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Message,
+        [switch]$Stage
+    )
+    $context = Get-Variable -Name creatorContext -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $context) {
+        Write-Verbose $Message
+        return
+    }
+    $lock = $context.LogLock
+    [System.Threading.Monitor]::Enter($lock)
+    try {
+        $elapsed = $context.Watch.Elapsed.TotalSeconds
+        if ($Stage) {
+            $context.Step = $Message
+            $context.StepStarted = $elapsed
+            $context.StepNumber = [int]$context.StepNumber + 1
+        }
+        $line = '[{0}] [+{1} s] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'), $elapsed.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture), $Message
+        if ([bool]$context.Cancelled) { $line += ' [cancelled run]' }
+        Add-CreatorLogFile -Path ([string]$context.LogPath) -Lock $lock -Line $line
+        [void]$context.Log.Add($line)
+    }
+    finally {
+        [System.Threading.Monitor]::Exit($lock)
+    }
+}
+
+function Write-CreatorDiscoveryFailure {
+    param([Parameter(Mandatory)][string]$Message)
+    Write-CreatorLog -Message ('WARNING: ' + $Message)
+}
+
+function Receive-CreatorLog {
+    param([Parameter(Mandatory)]$Work)
+    $lines = New-Object 'System.Collections.Generic.List[string]'
+    $state = $Work.State
+    $lock = $state.LogLock
+    [System.Threading.Monitor]::Enter($lock)
+    try {
+        while ([int]$Work.LogIndex -lt $state.Log.Count) {
+            $lines.Add([string]$state.Log[[int]$Work.LogIndex])
+            $Work.LogIndex = [int]$Work.LogIndex + 1
+        }
+    }
+    finally {
+        [System.Threading.Monitor]::Exit($lock)
+    }
+    return $lines.ToArray()
+}
+
+function Get-CreatorJobValue {
+    param([Parameter(Mandatory)][hashtable]$Job, [Parameter(Mandatory)][string]$Key)
+    if ($Job.ContainsKey($Key) -and $null -ne $Job[$Key]) { return ([string]$Job[$Key]).Trim() }
+    return ''
+}
+
+function Get-CreatorExceptionMessage {
+    param($Exception)
+    if ($null -eq $Exception) { return '' }
+    $messages = New-Object 'System.Collections.Generic.List[string]'
+    $current = $Exception
+    while ($null -ne $current) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$current.Message) -and -not $messages.Contains([string]$current.Message)) {
+            $messages.Add([string]$current.Message)
+        }
+        $current = $current.InnerException
+    }
+    return ($messages.ToArray() -join ' ')
+}
+
+function Test-CreatorInvalidColumn {
+    param($Exception)
+    $current = $Exception
+    while ($null -ne $current) {
+        $number = $current.PSObject.Properties['Number']
+        if ($null -ne $number -and [int]$number.Value -eq 207) { return $true }
+        if ([string]$current.Message -match 'Invalid column name') { return $true }
+        $current = $current.InnerException
+    }
+    return $false
+}
+
+function Get-CreatorConnectionString {
+    param(
+        [Parameter(Mandatory)][string]$SqlServer,
+        [Parameter(Mandatory)][string]$DatabaseName
+    )
+    $builder = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
+    $builder['Data Source'] = $SqlServer
+    $builder['Initial Catalog'] = $DatabaseName
+    $builder['Integrated Security'] = $true
+    $builder['TrustServerCertificate'] = $true
+    $builder['Connect Timeout'] = 15
+    return $builder.ConnectionString
+}
+
+function Open-CreatorSqlConnection {
+    param(
+        [Parameter(Mandatory)][string]$SqlServer,
+        [Parameter(Mandatory)][string]$DatabaseName
+    )
+    Write-CreatorLog -Stage -Message ('Opening SQL connection to {0}, database {1} (connect timeout 15 s).' -f $SqlServer, $DatabaseName)
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $conn = New-CreatorSqlConnection -SqlServer $SqlServer -DatabaseName $DatabaseName
+    try {
+        $conn.Open()
+        Write-CreatorLog ('SQL connection opened in {0:N1} s.' -f $watch.Elapsed.TotalSeconds)
+        return $conn
+    }
+    catch {
+        Write-CreatorLog ('SQL connection failed after {0:N1} s: {1}' -f $watch.Elapsed.TotalSeconds, (Get-CreatorExceptionMessage -Exception $_.Exception))
+        $conn.Dispose()
+        throw
+    }
+}
+
+function New-CreatorSqlConnection {
+    param(
+        [Parameter(Mandatory)][string]$SqlServer,
+        [Parameter(Mandatory)][string]$DatabaseName
+    )
+    return [System.Data.SqlClient.SqlConnection]::new((Get-CreatorConnectionString -SqlServer $SqlServer -DatabaseName $DatabaseName))
+}
+
+function New-CreatorSqlCommand {
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [Parameter(Mandatory)][string]$Query,
+        [System.Collections.IDictionary]$Parameters
+    )
+    $cmd = $Connection.CreateCommand()
+    $cmd.CommandTimeout = 600
+    $cmd.CommandText = $Query
+    if ($null -ne $Parameters) {
+        foreach ($key in $Parameters.Keys) {
+            $value = [string]$Parameters[$key]
+            $size = 256
+            if ($value.Length -gt $size) { $size = $value.Length }
+            $param = $cmd.Parameters.Add([string]$key, [System.Data.SqlDbType]::NVarChar, $size)
+            $param.Value = $value
+        }
+    }
+    return $cmd
+}
+
+function Invoke-CreatorCollectionQuery {
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [Parameter(Mandatory)][string[]]$Names
+    )
+    if ($Names.Count -eq 0) { throw 'A collection query must name at least one collection.' }
+    $list = New-Object 'System.Collections.Generic.List[string]'
+    $parameters = [ordered]@{}
+    $keys = New-Object 'System.Collections.Generic.List[string]'
+    for ($i = 0; $i -lt $Names.Count; $i++) {
+        $key = '@n{0}' -f $i
+        if ([string]::IsNullOrEmpty($Names[$i])) { throw 'A collection query cannot use an empty collection name.' }
+        $parameters[$key] = [string]$Names[$i]
+        $keys.Add($key)
+    }
+    # v_Collection.Name is documented on Microsoft Learn. Only the named collections are read.
+    $query = 'SELECT Name FROM v_Collection WHERE Name IN ({0});' -f ($keys.ToArray() -join ', ')
+
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $cmd = $null
+    $reader = $null
+    Write-CreatorLog -Stage -Message ('Checking {0} named collection(s) in SQL (command timeout 600 s).' -f $Names.Count)
+    try {
+        $cmd = New-CreatorSqlCommand -Connection $Connection -Query $query -Parameters $parameters
+        $reader = $cmd.ExecuteReader()
+        while ($reader.Read()) {
+            if (-not ($reader['Name'] -is [System.DBNull])) {
+                $list.Add([string]$reader['Name'])
+            }
+        }
+        Write-CreatorLog ('Named collection query returned {0} rows in {1:N1} s.' -f $list.Count, $watch.Elapsed.TotalSeconds)
+        return $list.ToArray()
+    }
+    catch {
+        Write-CreatorLog ('Named collection query failed after {0:N1} s: {1}' -f $watch.Elapsed.TotalSeconds, (Get-CreatorExceptionMessage -Exception $_.Exception))
+        throw
+    }
+    finally {
+        if ($null -ne $reader) { $reader.Close() }
+        if ($null -ne $cmd) { $cmd.Dispose() }
+    }
+}
+
+function Get-CreatorExistingCollection {
+    param(
+        [Parameter(Mandatory)][string]$SqlServer,
+        [Parameter(Mandatory)][string]$DatabaseName,
+        [AllowEmptyCollection()][AllowNull()][string[]]$Names
+    )
+    $existing = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+    $unique = @($Names | Where-Object { -not [string]::IsNullOrEmpty($_) } | Select-Object -Unique)
+    if ($unique.Count -eq 0) { return ,$existing }
+    $conn = Open-CreatorSqlConnection -SqlServer $SqlServer -DatabaseName $DatabaseName
+    try {
+        # SQL Server allows at most 2100 parameters in one command.
+        for ($start = 0; $start -lt $unique.Count; $start += 500) {
+            $end = [Math]::Min($start + 500, $unique.Count) - 1
+            [string[]]$batch = $unique[$start..$end]
+            foreach ($name in @(Invoke-CreatorCollectionQuery -Connection $conn -Names $batch)) {
+                [void]$existing.Add([string]$name)
+            }
+        }
+    }
+    finally {
+        $conn.Dispose()
+    }
+    return ,$existing
+}
+
 function ConvertTo-WqlLiteral {
     param([AllowEmptyString()][string]$Value)
     if ($null -eq $Value) { return '' }
@@ -288,8 +521,6 @@ sw.ARPDisplayName0 AS ARPDisplayName,
 sw.ProductVersion0 AS ProductVersion,
 COUNT(DISTINCT sw.ResourceID) AS DeviceCount
 FROM v_GS_INSTALLED_SOFTWARE sw
-INNER JOIN v_GS_COMPUTER_SYSTEM cs
-ON cs.ResourceID = sw.ResourceID
 WHERE sw.ARPDisplayName0 LIKE @NameFilter
 AND sw.ARPDisplayName0 IS NOT NULL
 AND sw.ARPDisplayName0 <> ''
@@ -302,8 +533,6 @@ SELECT
 sw.ARPDisplayName0 AS ARPDisplayName,
 COUNT(DISTINCT sw.ResourceID) AS DeviceCount
 FROM v_GS_INSTALLED_SOFTWARE sw
-INNER JOIN v_GS_COMPUTER_SYSTEM cs
-ON cs.ResourceID = sw.ResourceID
 WHERE sw.ARPDisplayName0 LIKE @NameFilter
 AND sw.ARPDisplayName0 IS NOT NULL
 AND sw.ARPDisplayName0 <> ''
@@ -316,68 +545,82 @@ function Read-DiscoveredSoftware {
     param(
         [Parameter(Mandatory)][string]$SqlServer,
         [Parameter(Mandatory)][string]$DatabaseName,
-        [Parameter(Mandatory)][string]$NameFilter
+        [Parameter(Mandatory)][string]$NameFilter,
+        $Connection
     )
 
-    $connString = "Server=$SqlServer;Database=$DatabaseName;Integrated Security=True;TrustServerCertificate=True;"
     $rows = New-Object 'System.Collections.Generic.List[object]'
     $includeVersion = $true
-    $conn = [System.Data.SqlClient.SqlConnection]::new($connString)
+    $ownsConnection = $null -eq $Connection
+    $conn = $Connection
+    $cmd = $null
+    $reader = $null
     try {
-        $conn.Open()
-        $reader = $null
+        if ($ownsConnection) {
+            $conn = Open-CreatorSqlConnection -SqlServer $SqlServer -DatabaseName $DatabaseName
+        }
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        Write-CreatorLog -Stage -Message ("Starting software query with ProductVersion0, name filter '{0}' (command timeout 600 s)." -f $NameFilter)
         try {
-            $cmd = $conn.CreateCommand()
-            $cmd.CommandText = Get-DiscoverySql -IncludeProductVersion
-            $param = $cmd.Parameters.Add('@NameFilter', [System.Data.SqlDbType]::NVarChar, 256)
-            $param.Value = $NameFilter
+            $cmd = New-CreatorSqlCommand -Connection $conn -Query (Get-DiscoverySql -IncludeProductVersion) -Parameters @{ '@NameFilter' = $NameFilter }
             $reader = $cmd.ExecuteReader()
         }
         catch {
+            $failure = $_.Exception
+            Write-CreatorLog ('Software query with ProductVersion0 failed after {0:N1} s: {1}' -f $watch.Elapsed.TotalSeconds, (Get-CreatorExceptionMessage -Exception $failure))
+            if (-not (Test-CreatorInvalidColumn -Exception $failure)) { throw }
             $includeVersion = $false
-            if ($null -ne $reader) { $reader.Close() }
-            $cmd = $conn.CreateCommand()
-            $cmd.CommandText = Get-DiscoverySql
-            $param = $cmd.Parameters.Add('@NameFilter', [System.Data.SqlDbType]::NVarChar, 256)
-            $param.Value = $NameFilter
+            if ($null -ne $reader) { $reader.Close(); $reader = $null }
+            if ($null -ne $cmd) { $cmd.Dispose(); $cmd = $null }
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            Write-CreatorLog -Stage -Message ("Starting fallback software query without ProductVersion0, name filter '{0}' (command timeout 600 s)." -f $NameFilter)
+            $cmd = New-CreatorSqlCommand -Connection $conn -Query (Get-DiscoverySql) -Parameters @{ '@NameFilter' = $NameFilter }
             $reader = $cmd.ExecuteReader()
         }
-        try {
-            while ($reader.Read()) {
-                $arp = [string]$reader['ARPDisplayName']
-                $productVersion = ''
-                if ($includeVersion -and -not ($reader['ProductVersion'] -is [System.DBNull])) {
-                    $productVersion = [string]$reader['ProductVersion']
-                }
-                $parts = Split-ArpDisplayName -Name $arp -ProductVersion $productVersion
-                $rows.Add([pscustomobject]@{
-                        Selected       = $false
-                        ArpDisplayName = $arp
-                        AppName        = $parts.AppName
-                        Version        = $parts.Version
-                        ParsedVersion  = $parts.ParsedVersion
-                        Bitness        = $parts.Bitness
-                        DeviceCount    = [int]$reader['DeviceCount']
-                    })
+        Write-CreatorLog ('SQL Server returned the first results after {0:N1} s. Reading rows.' -f $watch.Elapsed.TotalSeconds)
+        while ($reader.Read()) {
+            $arp = [string]$reader['ARPDisplayName']
+            $productVersion = ''
+            if ($includeVersion -and -not ($reader['ProductVersion'] -is [System.DBNull])) {
+                $productVersion = [string]$reader['ProductVersion']
+            }
+            $parts = Split-ArpDisplayName -Name $arp -ProductVersion $productVersion
+            $rows.Add([pscustomobject]@{
+                    Selected       = $false
+                    ArpDisplayName = $arp
+                    AppName        = $parts.AppName
+                    Version        = $parts.Version
+                    ParsedVersion  = $parts.ParsedVersion
+                    Bitness        = $parts.Bitness
+                    DeviceCount    = [int]$reader['DeviceCount']
+                })
+            if (($rows.Count % 1000) -eq 0) {
+                Write-CreatorLog -Stage -Message ('Read {0} software rows.' -f $rows.Count)
             }
         }
-        finally {
-            $reader.Close()
-        }
+        Write-CreatorLog ('Software query finished: {0} rows read in {1:N1} s.' -f $rows.Count, $watch.Elapsed.TotalSeconds)
     }
     finally {
-        $conn.Dispose()
+        if ($null -ne $reader) { $reader.Close() }
+        if ($null -ne $cmd) { $cmd.Dispose() }
+        if ($ownsConnection -and $null -ne $conn) { $conn.Dispose() }
     }
     return $rows.ToArray()
 }
 
 function Import-CmModule {
-    if (Get-Module -Name ConfigurationManager) { return }
+    if (Get-Module -Name ConfigurationManager) {
+        Write-CreatorLog 'Configuration Manager module is already loaded.'
+        return
+    }
     if (-not $env:SMS_ADMIN_UI_PATH) {
         throw 'SMS_ADMIN_UI_PATH is not set. Run from a system with the ConfigMgr console installed.'
     }
     $psd1Path = (Split-Path $env:SMS_ADMIN_UI_PATH -Parent).TrimEnd('\') + '\ConfigurationManager.psd1'
+    Write-CreatorLog -Stage -Message ('Importing Configuration Manager module from {0}.' -f $psd1Path)
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
     Import-Module $psd1Path -ErrorAction Stop
+    Write-CreatorLog ('Configuration Manager module imported in {0:N1} s.' -f $watch.Elapsed.TotalSeconds)
 }
 
 function Connect-CmDrive {
@@ -386,18 +629,12 @@ function Connect-CmDrive {
         [Parameter(Mandatory)][string]$Provider
     )
     Import-CmModule
+    Write-CreatorLog -Stage -Message ('Connecting to ConfigMgr site {0} through {1}.' -f $SiteCode, $Provider)
     if (-not (Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue)) {
         New-PSDrive -Name $SiteCode -PSProvider CMSite -Root $Provider -Scope Global -ErrorAction Stop | Out-Null
     }
     Set-Location -Path "$($SiteCode):\" -ErrorAction Stop
-}
-
-function Get-CmCollectionNames {
-    param([ValidateSet('Device', 'Any')][string]$Kind = 'Device')
-    if ($Kind -eq 'Device') {
-        return @(Get-CMDeviceCollection -ErrorAction Stop | ForEach-Object { [string]$_.Name } | Sort-Object -Unique)
-    }
-    return @(Get-CMCollection -ErrorAction Stop | ForEach-Object { [string]$_.Name } | Sort-Object -Unique)
+    Write-CreatorLog ('Connected to ConfigMgr site {0}.' -f $SiteCode)
 }
 
 function Test-CmCollectionExists {
@@ -431,6 +668,13 @@ function New-CmConsoleFolder {
     return $folderRoot
 }
 
+function Write-CreatorActionLog {
+    param([Parameter(Mandatory)]$Log, [Parameter(Mandatory)][AllowEmptyString()][string]$Message)
+    $context = Get-Variable -Name creatorContext -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -ne $context) { Write-CreatorLog -Stage -Message $Message }
+    else { $Log.Add($Message) }
+}
+
 function New-PlannedCollections {
     param(
         [Parameter(Mandatory)]$Plans,
@@ -452,19 +696,19 @@ function New-PlannedCollections {
         try {
             if ($plan.Problem) {
                 $plan.Status = 'Cannot create'
-                $log.Add(('Skipped {0}: {1}' -f $plan.Name, $plan.Problem))
+                Write-CreatorActionLog -Log $log -Message (('Skipped {0}: {1}' -f $plan.Name, $plan.Problem))
                 continue
             }
             $exists = Test-CmCollectionExists -Name $plan.Name
             $plan.Exists = $exists
             if ($exists) {
                 $plan.Status = 'Already exists'
-                $log.Add(('Already exists, skipped: {0}' -f $plan.Name))
+                Write-CreatorActionLog -Log $log -Message (('Already exists, skipped: {0}' -f $plan.Name))
                 continue
             }
             if ($DryRun) {
                 $plan.Status = 'Dry run'
-                $log.Add(('Dry run, would create: {0}' -f $plan.Name))
+                Write-CreatorActionLog -Log $log -Message (('Dry run, would create: {0}' -f $plan.Name))
                 continue
             }
             $col = New-CMDeviceCollection -Name $plan.Name -LimitingCollectionName $LimitingCollectionName -RefreshType Periodic -RefreshSchedule $schedule -Comment ('Created by Collection creator for {0}' -f $plan.Name) -ErrorAction Stop
@@ -473,11 +717,11 @@ function New-PlannedCollections {
                 Move-CMObject -FolderPath $folderRoot -InputObject $col -ErrorAction Stop | Out-Null
             }
             $plan.Status = 'Created'
-            $log.Add(('Created: {0}' -f $plan.Name))
+            Write-CreatorActionLog -Log $log -Message (('Created: {0}' -f $plan.Name))
         }
         catch {
             $plan.Status = 'Failed'
-            $log.Add(('Failed {0}: {1}' -f $plan.Name, $_.Exception.Message))
+            Write-CreatorActionLog -Log $log -Message (('Failed {0}: {1}' -f $plan.Name, $_.Exception.Message))
         }
     }
     return [pscustomobject]@{ Plans = @($Plans); Log = $log.ToArray() }
@@ -493,18 +737,18 @@ function Update-PlannedCollectionRules {
         try {
             if ($plan.Problem) {
                 $plan.Status = 'Cannot create'
-                $log.Add(('Skipped {0}: {1}' -f $plan.Name, $plan.Problem))
+                Write-CreatorActionLog -Log $log -Message (('Skipped {0}: {1}' -f $plan.Name, $plan.Problem))
                 continue
             }
             if (-not (Test-CmCollectionExists -Name $plan.Name)) {
                 $plan.Status = 'Missing'
-                $log.Add(('No existing collection to refresh: {0}' -f $plan.Name))
+                Write-CreatorActionLog -Log $log -Message (('No existing collection to refresh: {0}' -f $plan.Name))
                 continue
             }
             $plan.Exists = $true
             if ($DryRun) {
                 $plan.Status = 'Dry run'
-                $log.Add(('Dry run, would refresh the query rule: {0}' -f $plan.Name))
+                Write-CreatorActionLog -Log $log -Message (('Dry run, would refresh the query rule: {0}' -f $plan.Name))
                 continue
             }
             $rules = @(Get-CMDeviceCollectionQueryMembershipRule -CollectionName $plan.Name -ErrorAction Stop | Where-Object { $null -ne $_ })
@@ -513,11 +757,11 @@ function Update-PlannedCollectionRules {
             }
             Add-CMDeviceCollectionQueryMembershipRule -CollectionName $plan.Name -RuleName $plan.Name -QueryExpression $plan.Wql -ErrorAction Stop
             $plan.Status = 'Rule refreshed'
-            $log.Add(('Refreshed query rule: {0}' -f $plan.Name))
+            Write-CreatorActionLog -Log $log -Message (('Refreshed query rule: {0}' -f $plan.Name))
         }
         catch {
             $plan.Status = 'Failed'
-            $log.Add(('Failed to refresh {0}: {1}' -f $plan.Name, $_.Exception.Message))
+            Write-CreatorActionLog -Log $log -Message (('Failed to refresh {0}: {1}' -f $plan.Name, $_.Exception.Message))
         }
     }
     return [pscustomobject]@{ Plans = @($Plans); Log = $log.ToArray() }
@@ -620,14 +864,14 @@ function Get-DiscoveredSiteCode {
 
     if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) {
         try {
-            $locations = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace 'root\sms' -ClassName 'SMS_ProviderLocation' -ErrorAction Stop)
+            $locations = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace 'root\sms' -ClassName 'SMS_ProviderLocation' -OperationTimeoutSec 30 -ErrorAction Stop)
             $local = @($locations | Where-Object { $_.ProviderForLocalSite -eq $true })
             if ($local.Count -eq 0) { $local = $locations }
             $codes = @($local | ForEach-Object { [string]$_.SiteCode } | Where-Object { $_ -match '^[A-Za-z0-9]{3}$' } | Select-Object -Unique)
             if ($codes.Count -ge 1) { return $codes[0].ToUpperInvariant() }
         }
         catch {
-            Write-Verbose ("Site code lookup on {0} failed: {1}" -f $ProviderMachineName, $_.Exception.Message)
+            Write-CreatorDiscoveryFailure ("Site code lookup on {0} failed: {1}" -f $ProviderMachineName, $_.Exception.Message)
         }
     }
     throw 'The site code could not be discovered. Pass -SiteCode, or run from the ConfigMgr console PowerShell session, or pass -ProviderMachineName so the site code can be read from the SMS Provider.'
@@ -670,7 +914,7 @@ function Get-DiscoveredSqlSettings {
             }
         }
         catch {
-            Write-Verbose ("Get-CMSiteRole did not return the SQL Server: {0}" -f $_.Exception.Message)
+            Write-CreatorDiscoveryFailure ("Get-CMSiteRole did not return the SQL Server: {0}" -f $_.Exception.Message)
         }
         finally {
             Set-Location -LiteralPath $previous.Path -ErrorAction SilentlyContinue
@@ -679,7 +923,7 @@ function Get-DiscoveredSqlSettings {
 
     if (($needSql -or $needDatabase) -and -not [string]::IsNullOrWhiteSpace($ProviderMachineName) -and -not [string]::IsNullOrWhiteSpace($SiteCode)) {
         try {
-            $definitions = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace ('root\sms\site_' + $SiteCode) -ClassName 'SMS_SCI_SiteDefinition' -ErrorAction Stop)
+            $definitions = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace ('root\sms\site_' + $SiteCode) -ClassName 'SMS_SCI_SiteDefinition' -OperationTimeoutSec 30 -ErrorAction Stop)
             foreach ($definition in $definitions) {
                 if ($needSql -and $definition.PSObject.Properties['SQLServerName'] -and -not [string]::IsNullOrWhiteSpace([string]$definition.SQLServerName)) {
                     $sql = ([string]$definition.SQLServerName).Trim()
@@ -692,7 +936,7 @@ function Get-DiscoveredSqlSettings {
             }
         }
         catch {
-            Write-Verbose ("Site definition lookup failed: {0}" -f $_.Exception.Message)
+            Write-CreatorDiscoveryFailure ("Site definition lookup on {0} failed: {1}" -f $ProviderMachineName, $_.Exception.Message)
         }
     }
 
@@ -722,8 +966,8 @@ $window = [System.Windows.Markup.XamlReader]::Load($reader)
 
 $ui = @{}
 foreach ($name in @(
-        'BarProgress', 'TxtStatus', 'TxtSiteCode', 'TxtSqlServer', 'TxtDatabase', 'TxtProvider', 'TxtDiscoverFilter', 'BtnDiscover',
-        'RbAllVersions', 'RbPerVersion', 'CmbComparison', 'CmbLimiting', 'TxtFolder', 'TxtRefreshDays', 'ChkDryRun',
+        'BarProgress', 'TxtStatus', 'TxtSiteCode', 'TxtSqlServer', 'TxtDatabase', 'TxtProvider', 'TxtDiscoverFilter', 'BtnDiscover', 'BtnCancel',
+        'RbAllVersions', 'RbPerVersion', 'CmbComparison', 'TxtLimiting', 'TxtFolder', 'TxtRefreshDays', 'ChkDryRun',
         'BtnPreview', 'BtnCreate', 'BtnRefreshRules', 'BtnExport', 'TxtAppPattern', 'TxtDeadlineTime', 'DpDeadline', 'BtnDeploy',
         'BtnSelectAll', 'BtnSelectNone', 'TxtNameFilter', 'TxtVersionFilter', 'GridApps', 'GridPreview', 'TxtWqlPreview', 'TxtLog'
     )) {
@@ -734,14 +978,16 @@ $script:discovered = @()
 $script:plans = @()
 $script:view = $null
 $script:work = $null
+$script:cancelledWork = New-Object System.Collections.ArrayList
+$script:logLock = New-Object object
 $script:logPath = $env:TEMP.TrimEnd('\') + '\CollectionCreatorGui.log'
 
 function Write-UiLog {
-    param([string]$Message)
+    param([AllowEmptyString()][string]$Message)
     $line = '[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message
     $ui.TxtLog.AppendText($line + [Environment]::NewLine)
     $ui.TxtLog.ScrollToEnd()
-    try { Add-Content -LiteralPath $script:logPath -Value $line -Encoding UTF8 } catch { Write-Verbose $_.Exception.Message }
+    Add-CreatorLogFile -Path $script:logPath -Lock $script:logLock -Line $line
 }
 
 function Set-UiStatus {
@@ -750,7 +996,14 @@ function Set-UiStatus {
 }
 
 function Get-ProviderName {
-    return (Get-DiscoveredProvider -ProviderMachineName $ui.TxtProvider.Text.Trim() -SqlServer $ui.TxtSqlServer.Text.Trim())
+    return $ui.TxtProvider.Text.Trim()
+}
+
+function Add-CreatorConnectionField {
+    param([Parameter(Mandatory)][hashtable]$Job)
+    $Job['SqlServer'] = $ui.TxtSqlServer.Text.Trim()
+    $Job['DatabaseName'] = $ui.TxtDatabase.Text.Trim()
+    Start-UiWork -Job $Job
 }
 
 function Get-SelectedRows {
@@ -822,86 +1075,255 @@ $script:worker = {
     param($State, $ScriptPath, $Job)
     try {
         . $ScriptPath
-        $State.Step = [string]$Job.Kind
-        try { Import-CmModule } catch { $State.Log.Add(('Configuration Manager module was not loaded: {0}' -f $_.Exception.Message)) }
-        $provider = Get-DiscoveredProvider -ProviderMachineName ([string]$Job.Provider) -SqlServer ([string]$Job.SqlServer)
-        $Job.SiteCode = Get-DiscoveredSiteCode -SiteCode ([string]$Job.SiteCode) -ProviderMachineName $provider
-        $Job.Provider = $provider
-        if ([string]$Job.Kind -eq 'Discover') {
-            $databaseSpecified = -not [string]::IsNullOrWhiteSpace([string]$Job.DatabaseName)
-            $sqlSettings = Get-DiscoveredSqlSettings -SqlServer ([string]$Job.SqlServer) -DatabaseName ([string]$Job.DatabaseName) -DatabaseSpecified $databaseSpecified -SiteCode ([string]$Job.SiteCode) -ProviderMachineName $provider
-            $Job.SqlServer = $sqlSettings.SqlServer
-            $Job.DatabaseName = $sqlSettings.DatabaseName
-        }
-        switch ([string]$Job.Kind) {
-            'Discover' {
-                $rows = @(Read-DiscoveredSoftware -SqlServer $Job.SqlServer -DatabaseName $Job.DatabaseName -NameFilter $Job.NameFilter)
-                $collections = @()
-                try {
-                    Connect-CmDrive -SiteCode $Job.SiteCode -Provider $Job.Provider
-                    $collections = @(Get-CmCollectionNames -Kind Device)
-                }
-                catch {
-                    $State.Log.Add(('Collections were not listed: {0}' -f $_.Exception.Message))
-                }
-                $State.Result = [pscustomobject]@{ Rows = $rows; Collections = $collections }
+        $script:creatorContext = $State
+        $kind = [string]$Job.Kind
+        Write-CreatorLog -Stage -Message ('{0} worker started.' -f $kind)
+
+        if ($kind -eq 'Prefill') {
+            $prefill = @{ SiteCode = ''; Provider = ''; SqlServer = ''; DatabaseName = '' }
+            $provider = Get-CreatorJobValue -Job $Job -Key 'Provider'
+            if (-not $provider) { $provider = Get-CreatorJobValue -Job $Job -Key 'SessionProvider' }
+            if (-not $provider) {
+                Write-CreatorLog -Stage -Message 'Discovering the SMS Provider.'
+                $provider = Get-DiscoveredProvider -ProviderMachineName '' -SqlServer ''
             }
-            'Preview' {
-                $plans = @(New-CollectionPlan -Discovered $Job.Discovered -Selected $Job.Selected -Mode $Job.Mode -Comparison $Job.Comparison)
-                try {
-                    Connect-CmDrive -SiteCode $Job.SiteCode -Provider $Job.Provider
-                    foreach ($plan in $plans) {
-                        if ($plan.Problem) { continue }
-                        $plan.Exists = Test-CmCollectionExists -Name $plan.Name
-                        if ($plan.Exists) { $plan.Status = 'Already exists' }
-                        if ($plan.Comparison -eq 'LT') {
-                            $appName = Get-DeploymentApplicationName -AppName $plan.AppName -Version $plan.Version -Bitness $plan.Bitness -Pattern $Job.Pattern
-                            $apps = @(Find-CmApplicationByName -Name $appName)
-                            $plan | Add-Member -NotePropertyName MatchingApp -NotePropertyValue ($apps.Count -eq 1) -Force
-                            $plan | Add-Member -NotePropertyName ApplicationName -NotePropertyValue $appName -Force
-                            if ($apps.Count -eq 1) { $State.Log.Add(('Matching application: {0}' -f $appName)) }
-                            else { $State.Log.Add(('No single application named {0}' -f $appName)) }
+            $prefill.Provider = [string]$provider
+            Write-CreatorLog ('SMS Provider: {0}' -f $provider)
+            try {
+                $site = Get-CreatorJobValue -Job $Job -Key 'SessionSiteCode'
+                if ($site) {
+                    Write-CreatorLog ('Using site code {0} from the console session.' -f $site)
+                }
+                else {
+                    Write-CreatorLog -Stage -Message 'Discovering the site code.'
+                    $site = Get-DiscoveredSiteCode -SiteCode '' -ProviderMachineName $provider
+                }
+                $prefill.SiteCode = [string]$site
+                Write-CreatorLog -Stage -Message ('Discovering SQL Server and database for site {0}.' -f $site)
+                $settings = Get-DiscoveredSqlSettings -SqlServer '' -DatabaseName '' -DatabaseSpecified $false -SiteCode $site -ProviderMachineName $provider
+                $prefill.SqlServer = [string]$settings.SqlServer
+                $prefill.DatabaseName = [string]$settings.DatabaseName
+                Write-CreatorLog ('SQL Server: {0}; database: {1}.' -f $prefill.SqlServer, $prefill.DatabaseName)
+            }
+            catch {
+                Write-CreatorLog ('WARNING: Connection fields were not fully prefilled: {0}' -f $_.Exception.Message)
+            }
+            $State.Result = $prefill
+        }
+        else {
+            $site = Get-CreatorJobValue -Job $Job -Key 'SiteCode'
+            $sql = Get-CreatorJobValue -Job $Job -Key 'SqlServer'
+            $database = Get-CreatorJobValue -Job $Job -Key 'DatabaseName'
+            $provider = Get-CreatorJobValue -Job $Job -Key 'Provider'
+
+            if ($site -and $sql -and $database) {
+                Write-CreatorLog ('Site code, SQL Server and database are filled. Skipping connection discovery.')
+                $Job.SiteCode = $site.ToUpperInvariant()
+                $Job.SqlServer = $sql
+                $Job.DatabaseName = $database
+            }
+            else {
+                if (-not $provider) {
+                    Write-CreatorLog -Stage -Message 'Discovering the SMS Provider.'
+                    $provider = Get-DiscoveredProvider -ProviderMachineName '' -SqlServer $sql
+                }
+                Write-CreatorLog ('SMS Provider: {0}' -f $provider)
+                if (-not $site) { Write-CreatorLog -Stage -Message 'Discovering the site code.' }
+                $Job.SiteCode = Get-DiscoveredSiteCode -SiteCode $site -ProviderMachineName $provider
+                Write-CreatorLog ('Site code: {0}' -f $Job.SiteCode)
+                if ($kind -in @('Discover', 'Preview')) {
+                    if (-not $sql -or -not $database) {
+                        Write-CreatorLog -Stage -Message 'Discovering SQL Server and database.'
+                    }
+                    $settings = Get-DiscoveredSqlSettings -SqlServer $sql -DatabaseName $database -DatabaseSpecified ([bool]$database) -SiteCode ([string]$Job.SiteCode) -ProviderMachineName $provider
+                    $Job.SqlServer = $settings.SqlServer
+                    $Job.DatabaseName = $settings.DatabaseName
+                    Write-CreatorLog ('SQL Server: {0}; database: {1}.' -f $Job.SqlServer, $Job.DatabaseName)
+                }
+            }
+
+            if (-not $provider) {
+                if ($Job.ContainsKey('SqlServer') -and -not [string]::IsNullOrWhiteSpace([string]$Job.SqlServer)) {
+                    $provider = [string]$Job.SqlServer
+                }
+                else {
+                    $provider = [string]$env:COMPUTERNAME
+                }
+            }
+            $Job.Provider = $provider
+            $State.Connection = @{
+                SiteCode = Get-CreatorJobValue -Job $Job -Key 'SiteCode'
+                SqlServer = Get-CreatorJobValue -Job $Job -Key 'SqlServer'
+                DatabaseName = Get-CreatorJobValue -Job $Job -Key 'DatabaseName'
+                Provider = $provider
+            }
+
+            switch ($kind) {
+                'Discover' {
+                    $rows = @(Read-DiscoveredSoftware -SqlServer $Job.SqlServer -DatabaseName $Job.DatabaseName -NameFilter $Job.NameFilter)
+                    $State.Result = [pscustomobject]@{ Rows = $rows }
+                }
+                'Preview' {
+                    Write-CreatorLog -Stage -Message 'Building the collection preview.'
+                    $plans = @(New-CollectionPlan -Discovered $Job.Discovered -Selected $Job.Selected -Mode $Job.Mode -Comparison $Job.Comparison)
+                    Write-CreatorLog ('Built {0} planned collection(s).' -f $plans.Count)
+                    try {
+                        $names = @($plans | Where-Object { -not $_.Problem } | ForEach-Object { [string]$_.Name })
+                        $existing = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+                        if ($names.Count -gt 0) {
+                            try {
+                                $existing = Get-CreatorExistingCollection -SqlServer $Job.SqlServer -DatabaseName $Job.DatabaseName -Names $names
+                            }
+                            catch {
+                                Write-CreatorLog ('WARNING: SQL existence check failed: {0}. Checking each planned collection by name in ConfigMgr.' -f $_.Exception.Message)
+                                Connect-CmDrive -SiteCode $Job.SiteCode -Provider $Job.Provider
+                                foreach ($name in $names) {
+                                    Write-CreatorLog -Stage -Message ('Checking collection {0}.' -f $name)
+                                    if (Test-CmCollectionExists -Name $name) { [void]$existing.Add($name) }
+                                }
+                            }
+                        }
+                        foreach ($plan in $plans) {
+                            if ($plan.Problem) { continue }
+                            $plan.Exists = $existing.Contains([string]$plan.Name)
+                            if ($plan.Exists) { $plan.Status = 'Already exists' }
+                        }
+
+                        $ltPlans = @($plans | Where-Object { -not $_.Problem -and $_.Comparison -eq 'LT' })
+                        if ($ltPlans.Count -gt 0) {
+                            Connect-CmDrive -SiteCode $Job.SiteCode -Provider $Job.Provider
+                            foreach ($plan in $ltPlans) {
+                                $appName = Get-DeploymentApplicationName -AppName $plan.AppName -Version $plan.Version -Bitness $plan.Bitness -Pattern $Job.Pattern
+                                Write-CreatorLog -Stage -Message ('Looking up application {0}.' -f $appName)
+                                $apps = @(Find-CmApplicationByName -Name $appName)
+                                $plan | Add-Member -NotePropertyName MatchingApp -NotePropertyValue ($apps.Count -eq 1) -Force
+                                $plan | Add-Member -NotePropertyName ApplicationName -NotePropertyValue $appName -Force
+                                if ($apps.Count -eq 1) { Write-CreatorLog ('Matching application: {0}' -f $appName) }
+                                else { Write-CreatorLog ('No single application named {0}' -f $appName) }
+                            }
                         }
                     }
+                    catch {
+                        Write-CreatorLog ('WARNING: Preview check did not finish: {0}' -f $_.Exception.Message)
+                    }
+                    $State.Result = $plans
                 }
-                catch {
-                    $State.Log.Add(('Existing collections were not checked: {0}' -f $_.Exception.Message))
+                'Create' {
+                    Connect-CmDrive -SiteCode $Job.SiteCode -Provider $Job.Provider
+                    Write-CreatorLog -Stage -Message ('Looking up limiting collection {0}.' -f $Job.LimitingCollectionName)
+                    if ([string]::IsNullOrWhiteSpace([string]$Job.LimitingCollectionName) -or -not (Test-CmCollectionExists -Name ([string]$Job.LimitingCollectionName))) {
+                        throw ('Limiting collection ''{0}'' was not found. Enter the exact name of an existing device collection.' -f $Job.LimitingCollectionName)
+                    }
+                    Write-CreatorLog -Stage -Message 'Preparing collections.'
+                    $State.Result = New-PlannedCollections -Plans $Job.Plans -SiteCode $Job.SiteCode -LimitingCollectionName $Job.LimitingCollectionName -CollectionFolderPath $Job.CollectionFolderPath -RefreshDays $Job.RefreshDays -DryRun:$Job.DryRun
                 }
-                $State.Result = $plans
-            }
-            'Create' {
-                Connect-CmDrive -SiteCode $Job.SiteCode -Provider $Job.Provider
-                $State.Result = New-PlannedCollections -Plans $Job.Plans -SiteCode $Job.SiteCode -LimitingCollectionName $Job.LimitingCollectionName -CollectionFolderPath $Job.CollectionFolderPath -RefreshDays $Job.RefreshDays -DryRun:$Job.DryRun
-            }
-            'Refresh' {
-                Connect-CmDrive -SiteCode $Job.SiteCode -Provider $Job.Provider
-                $State.Result = Update-PlannedCollectionRules -Plans $Job.Plans -DryRun:$Job.DryRun
-            }
-            'Deploy' {
-                Connect-CmDrive -SiteCode $Job.SiteCode -Provider $Job.Provider
-                $State.Result = New-RequiredInstallDeployment -ApplicationName $Job.ApplicationName -CollectionName $Job.CollectionName -Deadline $Job.Deadline -DryRun:$Job.DryRun
+                'Refresh' {
+                    Connect-CmDrive -SiteCode $Job.SiteCode -Provider $Job.Provider
+                    Write-CreatorLog -Stage -Message 'Refreshing collection rules.'
+                    $State.Result = Update-PlannedCollectionRules -Plans $Job.Plans -DryRun:$Job.DryRun
+                }
+                'Deploy' {
+                    Connect-CmDrive -SiteCode $Job.SiteCode -Provider $Job.Provider
+                    Write-CreatorLog -Stage -Message ('Deploying {0} to {1}.' -f $Job.ApplicationName, $Job.CollectionName)
+                    $State.Result = New-RequiredInstallDeployment -ApplicationName $Job.ApplicationName -CollectionName $Job.CollectionName -Deadline $Job.Deadline -DryRun:$Job.DryRun
+                }
             }
         }
+        Write-CreatorLog ('{0} worker finished.' -f $Job.Kind)
     }
     catch {
-        $State.ErrorMsg = $_.Exception.Message
+        $State.ErrorMsg = Get-CreatorExceptionMessage -Exception $_.Exception
+        if ([string]::IsNullOrWhiteSpace([string]$State.ErrorMsg)) { $State.ErrorMsg = $_.Exception.Message }
+        try { Write-CreatorLog ('ERROR: {0}' -f $State.ErrorMsg) } catch { Write-Verbose $_.Exception.Message }
     }
     finally {
         $State.Done = $true
     }
 }
 
+function Set-CreatorBusy {
+    param([bool]$Busy)
+    foreach ($name in @('BtnDiscover', 'BtnPreview', 'BtnCreate', 'BtnRefreshRules')) {
+        $ui[$name].IsEnabled = -not $Busy
+    }
+    $ui.BtnCancel.IsEnabled = $Busy
+    if ($Busy) {
+        $ui.BtnDeploy.IsEnabled = $false
+        $ui.BarProgress.Visibility = 'Visible'
+    }
+    else {
+        $ui.BarProgress.Visibility = 'Hidden'
+        Update-DeployButton
+    }
+}
+
+function Show-CreatorWorkLog {
+    param([Parameter(Mandatory)]$Work)
+    $lines = @(Receive-CreatorLog -Work $Work)
+    if ($lines.Count -eq 0) { return }
+    # Worker lines are already in the file.
+    $ui.TxtLog.AppendText(($lines -join [Environment]::NewLine) + [Environment]::NewLine)
+    $ui.TxtLog.ScrollToEnd()
+}
+
+function Close-CreatorRunspace {
+    param([Parameter(Mandatory)]$Work)
+    try {
+        if ($Work.Handle.IsCompleted) { [void]$Work.PowerShell.EndInvoke($Work.Handle) }
+    }
+    catch {
+        Write-Verbose $_.Exception.Message
+    }
+    try { $Work.PowerShell.Dispose() } catch { Write-Verbose $_.Exception.Message }
+    try { $Work.Runspace.Dispose() } catch { Write-Verbose $_.Exception.Message }
+}
+
+function Update-CreatorCleanup {
+    for ($i = $script:cancelledWork.Count - 1; $i -ge 0; $i--) {
+        $old = $script:cancelledWork[$i]
+        $stopped = $false
+        if ($null -ne $old.StopHandle) { $stopped = [bool]$old.StopHandle.IsCompleted }
+        if ($stopped -or ([bool]$old.Handle.IsCompleted)) {
+            # Only dispose once the original invocation has ended; disposing a running pipeline can block.
+            if ([bool]$old.Handle.IsCompleted -and ($null -eq $old.StopHandle -or $stopped)) {
+                Show-CreatorWorkLog -Work $old
+                $script:cancelledWork.RemoveAt($i)
+                Close-CreatorRunspace -Work $old
+            }
+        }
+    }
+}
+
 function Start-UiWork {
     param([hashtable]$Job)
+    if ($null -ne $script:work -and [string]$script:work.Job.Kind -eq 'Prefill' -and [string]$Job.Kind -ne 'Prefill') {
+        Stop-UiWork
+    }
     if ($null -ne $script:work) {
         Write-UiLog 'A run is already in progress.'
         return
     }
+    if ([string]$Job.Kind -notin @('Prefill', 'Discover')) {
+        foreach ($creating in @($script:cancelledWork)) {
+            if ([string]$creating.Job.Kind -in @('Create', 'Refresh', 'Deploy')) {
+                Write-UiLog 'The cancelled change is still stopping. Wait for it to stop before starting another change.'
+                return
+            }
+        }
+    }
+
     $state = [hashtable]::Synchronized(@{
             Step = 'Starting.'
+            StepStarted = 0.0
+            StepNumber = 0
+            Watch = [System.Diagnostics.Stopwatch]::StartNew()
             Log = [System.Collections.ArrayList]::Synchronized((New-Object -TypeName 'System.Collections.ArrayList'))
+            LogLock = $script:logLock
+            LogPath = $script:logPath
             Done = $false
+            Cancelled = $false
             Result = $null
+            Connection = $null
             ErrorMsg = $null
         })
     $runspace = [runspacefactory]::CreateRunspace()
@@ -910,6 +1332,7 @@ function Start-UiWork {
     $ps = [powershell]::Create()
     $ps.Runspace = $runspace
     [void]$ps.AddScript($script:worker.ToString()).AddArgument($state).AddArgument($PSCommandPath).AddArgument($Job)
+    Write-UiLog ('Starting {0}.' -f $Job.Kind)
     $handle = $ps.BeginInvoke()
     $script:work = @{
         State = $state
@@ -917,71 +1340,161 @@ function Start-UiWork {
         Runspace = $runspace
         Handle = $handle
         Job = $Job
+        LogIndex = 0
+        WarnedStep = -1
+        LastWarning = 0.0
+        StopHandle = $null
     }
-    $ui.BarProgress.Visibility = 'Visible'
+    Set-CreatorBusy -Busy $true
+    if ([string]$Job.Kind -eq 'Prefill') {
+        # Starting Discover or another action replaces the background prefill.
+        foreach ($name in @('BtnDiscover', 'BtnPreview', 'BtnCreate', 'BtnRefreshRules')) { $ui[$name].IsEnabled = $true }
+    }
     Set-UiStatus -Text ([string]$Job.Kind)
     $script:timer.Start()
 }
 
-function Complete-UiWork {
-    $script:timer.Stop()
+function Stop-UiWork {
+    if ($null -eq $script:work) { return }
     $work = $script:work
     $script:work = $null
-    try { [void]$work.PowerShell.EndInvoke($work.Handle) } catch { Write-Verbose $_.Exception.Message }
-    $work.PowerShell.Dispose()
-    $work.Runspace.Dispose()
-    $ui.BarProgress.Visibility = 'Hidden'
+    $work.State.Cancelled = $true
+    Write-UiLog ('Cancelling {0} during: {1}' -f $work.Job.Kind, $work.State.Step)
+    try {
+        $work.StopHandle = $work.PowerShell.BeginStop($null, $null)
+    }
+    catch {
+        Write-UiLog ('Cancel request reported: {0}' -f $_.Exception.Message)
+    }
+    [void]$script:cancelledWork.Add($work)
+    Show-CreatorWorkLog -Work $work
+    Set-CreatorBusy -Busy $false
+    Set-UiStatus -Text 'Cancelled.'
+    $message = '{0} cancelled.' -f $work.Job.Kind
+    if ([string]$work.Job.Kind -in @('Create', 'Refresh', 'Deploy') -and -not [bool]$work.Job.DryRun) {
+        $message += ' Changes already made were not rolled back. Run Preview to see the current state.'
+    }
+    Write-UiLog $message
+    $script:timer.Start()
+}
 
+function Set-CreatorFilledField {
+    param([string]$Name, $Value)
+    if ([string]::IsNullOrWhiteSpace($ui[$Name].Text) -and -not [string]::IsNullOrWhiteSpace([string]$Value)) {
+        $ui[$Name].Text = [string]$Value
+    }
+}
+
+function Complete-UiWork {
+    $work = $script:work
+    $script:work = $null
     $state = $work.State
-    foreach ($line in @($state.Log)) { Write-UiLog ([string]$line) }
-    if ($state.ErrorMsg) {
-        Write-UiLog ('Stopped: {0}' -f $state.ErrorMsg)
-        Set-UiStatus -Text ('Stopped: {0}' -f $state.ErrorMsg)
-        return
+    try {
+        try { [void]$work.PowerShell.EndInvoke($work.Handle) }
+        catch {
+            if (-not $state.ErrorMsg) { $state.ErrorMsg = $_.Exception.Message }
+        }
+        Show-CreatorWorkLog -Work $work
+        try { $work.PowerShell.Dispose() } catch { Write-Verbose $_.Exception.Message }
+        try { $work.Runspace.Dispose() } catch { Write-Verbose $_.Exception.Message }
+    }
+    catch {
+        if (-not $state.ErrorMsg) { $state.ErrorMsg = $_.Exception.Message }
     }
 
-    switch ([string]$work.Job.Kind) {
-        'Discover' {
-            $script:discovered = @($state.Result.Rows)
-            $script:view = [System.Windows.Data.CollectionViewSource]::GetDefaultView($script:discovered)
-            $ui.GridApps.ItemsSource = $script:view
-            Update-GridFilter
-            $names = @($state.Result.Collections)
-            if ($names.Count -gt 0) {
-                $current = $ui.CmbLimiting.Text
-                $ui.CmbLimiting.ItemsSource = $names
-                $ui.CmbLimiting.Text = $current
+    Set-UiStatus -Text 'Ready.'
+    try {
+        if ($null -ne $state.Connection) {
+            Set-CreatorFilledField -Name 'TxtSiteCode' -Value $state.Connection.SiteCode
+            Set-CreatorFilledField -Name 'TxtSqlServer' -Value $state.Connection.SqlServer
+            Set-CreatorFilledField -Name 'TxtDatabase' -Value $state.Connection.DatabaseName
+        }
+        if ($state.ErrorMsg) {
+            Write-UiLog ('Stopped: {0}' -f $state.ErrorMsg)
+            Set-UiStatus -Text ('Stopped: {0}' -f $state.ErrorMsg)
+            return
+        }
+
+        switch ([string]$work.Job.Kind) {
+            'Prefill' {
+                $result = $state.Result
+                Set-CreatorFilledField -Name 'TxtSiteCode' -Value $result.SiteCode
+                Set-CreatorFilledField -Name 'TxtSqlServer' -Value $result.SqlServer
+                Set-CreatorFilledField -Name 'TxtDatabase' -Value $result.DatabaseName
+                Set-CreatorFilledField -Name 'TxtProvider' -Value $result.Provider
+                Set-UiStatus -Text 'Ready.'
             }
-            Set-UiStatus -Text ('Discovered {0} installed software names.' -f $script:discovered.Count)
-            Write-UiLog ('Discovered {0} rows.' -f $script:discovered.Count)
+            'Discover' {
+                $script:discovered = @($state.Result.Rows)
+                $script:view = [System.Windows.Data.CollectionViewSource]::GetDefaultView($script:discovered)
+                $ui.GridApps.ItemsSource = $script:view
+                Update-GridFilter
+                Set-UiStatus -Text ('Discovered {0} installed software names.' -f $script:discovered.Count)
+                Write-UiLog ('Discovered {0} rows in {1:N1} s.' -f $script:discovered.Count, $state.Watch.Elapsed.TotalSeconds)
+            }
+            'Preview' {
+                Show-Plans -Plans $state.Result
+                Set-UiStatus -Text ('Preview: {0} collection(s).' -f @($state.Result).Count)
+            }
+            'Create' {
+                foreach ($line in @($state.Result.Log)) { Write-UiLog $line }
+                Show-Plans -Plans $state.Result.Plans
+                Set-UiStatus -Text 'Create finished.'
+            }
+            'Refresh' {
+                foreach ($line in @($state.Result.Log)) { Write-UiLog $line }
+                Show-Plans -Plans $state.Result.Plans
+                Set-UiStatus -Text 'Rule refresh finished.'
+            }
+            'Deploy' {
+                Write-UiLog ([string]$state.Result)
+                Set-UiStatus -Text ([string]$state.Result)
+            }
         }
-        'Preview' {
-            Show-Plans -Plans $state.Result
-            Set-UiStatus -Text ('Preview: {0} collection(s).' -f @($state.Result).Count)
-        }
-        'Create' {
-            foreach ($line in @($state.Result.Log)) { Write-UiLog $line }
-            Show-Plans -Plans $state.Result.Plans
-            Set-UiStatus -Text 'Create finished.'
-        }
-        'Refresh' {
-            foreach ($line in @($state.Result.Log)) { Write-UiLog $line }
-            Show-Plans -Plans $state.Result.Plans
-            Set-UiStatus -Text 'Rule refresh finished.'
-        }
-        'Deploy' {
-            Write-UiLog ([string]$state.Result)
-            Set-UiStatus -Text ([string]$state.Result)
-        }
+    }
+    catch {
+        Write-UiLog ('Could not show the result: {0}' -f $_.Exception.Message)
+        Set-UiStatus -Text ('Error: {0}' -f $_.Exception.Message)
+    }
+    finally {
+        Set-CreatorBusy -Busy $false
     }
 }
 
 $script:timer = New-Object -TypeName 'System.Windows.Threading.DispatcherTimer'
 $script:timer.Interval = [TimeSpan]::FromMilliseconds(200)
 $script:timer.Add_Tick({
-        if ($null -eq $script:work) { $script:timer.Stop(); return }
-        Set-UiStatus -Text ([string]$script:work.State.Step)
-        if ([bool]$script:work.State.Done) { Complete-UiWork }
+        try {
+            Update-CreatorCleanup
+            if ($null -eq $script:work) {
+                if ($script:cancelledWork.Count -eq 0) { $script:timer.Stop() }
+                return
+            }
+            $work = $script:work
+            Show-CreatorWorkLog -Work $work
+            Set-UiStatus -Text ([string]$work.State.Step)
+            $elapsed = $work.State.Watch.Elapsed.TotalSeconds - [double]$work.State.StepStarted
+            if ($elapsed -ge 60) {
+                $warnNow = $false
+                if ([int]$work.WarnedStep -ne [int]$work.State.StepNumber) { $warnNow = $true }
+                elseif (($work.State.Watch.Elapsed.TotalSeconds - [double]$work.LastWarning) -ge 60) { $warnNow = $true }
+                if ($warnNow) {
+                    $work.WarnedStep = [int]$work.State.StepNumber
+                    $work.LastWarning = $work.State.Watch.Elapsed.TotalSeconds
+                    Write-UiLog ('WARNING: This step has been running for {0:N0} s: {1} Use Cancel to stop the run.' -f $elapsed, $work.State.Step)
+                }
+            }
+            if ([bool]$work.State.Done -and [bool]$work.Handle.IsCompleted) {
+                Complete-UiWork
+            }
+            elseif (-not [bool]$work.State.Done -and [bool]$work.Handle.IsCompleted) {
+                $work.State.ErrorMsg = 'The background run ended unexpectedly.'
+                Complete-UiWork
+            }
+        }
+        catch {
+            try { Write-UiLog ('UI update failed: {0}' -f $_.Exception.Message) } catch { Write-Verbose $_.Exception.Message }
+        }
     })
 
 function Assert-ConnectionFields {
@@ -1001,7 +1514,7 @@ $ui.BtnDiscover.Add_Click({
         if (-not (Assert-ConnectionFields)) { return }
         $filter = $ui.TxtDiscoverFilter.Text
         if ([string]::IsNullOrWhiteSpace($filter)) { $filter = '%' }
-        Start-UiWork -Job @{
+        Add-CreatorConnectionField -Job @{
             Kind = 'Discover'
             SiteCode = $ui.TxtSiteCode.Text.Trim()
             SqlServer = $ui.TxtSqlServer.Text.Trim()
@@ -1027,7 +1540,7 @@ $ui.BtnPreview.Add_Click({
         $plans = New-CurrentPlans
         if ($null -eq $plans) { return }
         if (-not (Assert-ConnectionFields)) { return }
-        Start-UiWork -Job @{
+        Add-CreatorConnectionField -Job @{
             Kind = 'Preview'
             SiteCode = $ui.TxtSiteCode.Text.Trim()
             Provider = Get-ProviderName
@@ -1050,12 +1563,12 @@ $ui.BtnCreate.Add_Click({
             [System.Windows.MessageBox]::Show('Refresh days must be a whole number of at least 1.', 'Collection creator') | Out-Null
             return
         }
-        Start-UiWork -Job @{
+        Add-CreatorConnectionField -Job @{
             Kind = 'Create'
             SiteCode = $ui.TxtSiteCode.Text.Trim()
             Provider = Get-ProviderName
             Plans = $script:plans
-            LimitingCollectionName = $ui.CmbLimiting.Text.Trim()
+            LimitingCollectionName = $ui.TxtLimiting.Text.Trim()
             CollectionFolderPath = $ui.TxtFolder.Text.Trim()
             RefreshDays = $days
             DryRun = [bool]$ui.ChkDryRun.IsChecked
@@ -1067,7 +1580,7 @@ $ui.BtnRefreshRules.Add_Click({
             [System.Windows.MessageBox]::Show('Preview the collections first.', 'Collection creator') | Out-Null
             return
         }
-        Start-UiWork -Job @{
+        Add-CreatorConnectionField -Job @{
             Kind = 'Refresh'
             SiteCode = $ui.TxtSiteCode.Text.Trim()
             Provider = Get-ProviderName
@@ -1113,7 +1626,7 @@ $ui.BtnDeploy.Add_Click({
             return
         }
         $deadline = $date.Date.Add($time.TimeOfDay)
-        Start-UiWork -Job @{
+        Add-CreatorConnectionField -Job @{
             Kind = 'Deploy'
             SiteCode = $ui.TxtSiteCode.Text.Trim()
             Provider = Get-ProviderName
@@ -1127,20 +1640,41 @@ $ui.BtnDeploy.Add_Click({
 Add-Type -AssemblyName 'System.Windows.Forms'
 $ui.DpDeadline.SelectedDate = (Get-Date).Date
 Write-UiLog ('Log file: {0}' -f $script:logPath)
-try {
-    try { Import-CmModule } catch { Write-Verbose $_.Exception.Message }
-    $prefillProvider = Get-DiscoveredProvider -ProviderMachineName $ui.TxtProvider.Text.Trim() -SqlServer ''
-    if ([string]::IsNullOrWhiteSpace($ui.TxtProvider.Text)) { $ui.TxtProvider.Text = $prefillProvider }
-    if ([string]::IsNullOrWhiteSpace($ui.TxtSiteCode.Text)) {
-        $ui.TxtSiteCode.Text = Get-DiscoveredSiteCode -SiteCode '' -ProviderMachineName $prefillProvider
-    }
-    if (-not [string]::IsNullOrWhiteSpace($ui.TxtSiteCode.Text) -and ([string]::IsNullOrWhiteSpace($ui.TxtSqlServer.Text) -or [string]::IsNullOrWhiteSpace($ui.TxtDatabase.Text))) {
-        $sqlSettings = Get-DiscoveredSqlSettings -SqlServer $ui.TxtSqlServer.Text.Trim() -DatabaseName $ui.TxtDatabase.Text.Trim() -DatabaseSpecified (-not [string]::IsNullOrWhiteSpace($ui.TxtDatabase.Text)) -SiteCode $ui.TxtSiteCode.Text.Trim() -ProviderMachineName $prefillProvider
-        if ([string]::IsNullOrWhiteSpace($ui.TxtSqlServer.Text)) { $ui.TxtSqlServer.Text = $sqlSettings.SqlServer }
-        if ([string]::IsNullOrWhiteSpace($ui.TxtDatabase.Text)) { $ui.TxtDatabase.Text = $sqlSettings.DatabaseName }
-    }
-}
-catch {
-    Write-UiLog ('Connection fields were not prefilled: {0}' -f $_.Exception.Message)
-}
+$ui.BtnCancel.Add_Click({ Stop-UiWork })
+
+$window.Add_ContentRendered({
+        try {
+            # This only reads drives that already exist in this session. Network discovery runs in the background.
+            $sessionSite = ''
+            $sessionProvider = ''
+            $location = Get-Location
+            if ($location.Drive -and $location.Drive.Provider -and $location.Drive.Provider.Name -eq 'CMSite') {
+                $sessionSite = [string]$location.Drive.Name
+                $sessionProvider = ([string]$location.Drive.Root).TrimEnd('\')
+            }
+            else {
+                $drives = @(Get-CmSiteDrives | Where-Object { $_.Name -match '^[A-Za-z0-9]{3}$' })
+                if ($drives.Count -eq 1) {
+                    $sessionSite = [string]$drives[0].Name
+                    $sessionProvider = ([string]$drives[0].Root).TrimEnd('\')
+                }
+            }
+            if ($null -eq $script:work) {
+                Start-UiWork -Job @{
+                    Kind = 'Prefill'
+                    Provider = $ui.TxtProvider.Text.Trim()
+                    SessionSiteCode = $sessionSite
+                    SessionProvider = $sessionProvider
+                }
+            }
+        }
+        catch {
+            Write-UiLog ('Connection fields were not prefilled: {0}' -f $_.Exception.Message)
+        }
+    })
+
+$window.Add_Closing({
+        if ($null -ne $script:work) { Stop-UiWork }
+    })
+
 [void]$window.ShowDialog()
