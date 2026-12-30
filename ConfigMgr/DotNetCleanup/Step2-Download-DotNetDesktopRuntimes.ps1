@@ -1,10 +1,14 @@
 #Requires -Version 5.1
 [CmdletBinding(SupportsShouldProcess)]
 param(
-[Parameter(Mandatory)]
 [string]$SqlServer,
 
-[string]$DatabaseName = 'CM_DB',
+[Alias('ProviderMachineName')]
+[string]$ProviderMachineName,
+
+[string]$DatabaseName,
+
+[string]$SiteCode,
 
 [string]$NameFilter = 'Microsoft Windows Desktop Runtime - %',
 
@@ -21,6 +25,157 @@ param(
 
 Set-StrictMode -Version Latest
 
+function Get-FileSystemPath {
+    param([Parameter(Mandatory)][string]$Path)
+    if ($Path -like 'Microsoft.PowerShell.Core\FileSystem::*') { return $Path }
+    return ('Microsoft.PowerShell.Core\FileSystem::' + $Path)
+}
+
+function ConvertTo-DeviceCollectionFolderPath {
+    param([AllowEmptyString()][string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    $normalized = $Path.Trim().Replace('/', '\')
+    $normalized = [regex]::Replace($normalized, '^[A-Za-z0-9]{3}:\\', '')
+    $parts = @($normalized -split '\\' | Where-Object { $_ -ne '' })
+    if ($parts.Count -eq 0) { return '' }
+    if ($parts[0] -in @('Device Collections', 'DeviceCollections', 'Device Collection')) {
+        $parts[0] = 'DeviceCollection'
+    }
+    elseif ($parts[0] -ne 'DeviceCollection') {
+        $parts = @('DeviceCollection') + $parts
+    }
+    return ($parts -join '\')
+}
+
+function Get-CmSiteDrives {
+    return @(Get-PSDrive -PSProvider CMSite -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
+}
+
+function Get-DiscoveredProvider {
+    param(
+        [AllowEmptyString()][string]$ProviderMachineName,
+        [AllowEmptyString()][string]$SqlServer
+    )
+    if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) { return $ProviderMachineName.Trim() }
+    foreach ($name in @('APP_PACKAGER_CM_PROVIDER', 'SUITE_CM_PROVIDER')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim() }
+    }
+    $drives = @(Get-CmSiteDrives)
+    if ($drives.Count -eq 1 -and -not [string]::IsNullOrWhiteSpace([string]$drives[0].Root)) {
+        return ([string]$drives[0].Root).TrimEnd('\')
+    }
+    if (-not [string]::IsNullOrWhiteSpace($SqlServer)) { return $SqlServer.Trim() }
+    return $env:COMPUTERNAME
+}
+
+function Get-DiscoveredSiteCode {
+    param(
+        [AllowEmptyString()][string]$SiteCode,
+        [AllowEmptyString()][string]$ProviderMachineName
+    )
+    if (-not [string]::IsNullOrWhiteSpace($SiteCode)) { return $SiteCode.Trim().ToUpperInvariant() }
+
+    $location = Get-Location
+    if ($location.Drive -and $location.Drive.Provider -and $location.Drive.Provider.Name -eq 'CMSite' -and $location.Drive.Name -match '^[A-Za-z0-9]{3}$') {
+        return $location.Drive.Name.ToUpperInvariant()
+    }
+    $drives = @(Get-CmSiteDrives | Where-Object { $_.Name -match '^[A-Za-z0-9]{3}$' })
+    if ($drives.Count -eq 1) { return $drives[0].Name.ToUpperInvariant() }
+
+    foreach ($name in @('SUITE_CM_SITECODE', 'APP_PACKAGER_SITE')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if ($value -and $value.Trim() -match '^[A-Za-z0-9]{3}$') { return $value.Trim().ToUpperInvariant() }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) {
+        try {
+            $locations = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace 'root\sms' -ClassName 'SMS_ProviderLocation' -ErrorAction Stop)
+            $local = @($locations | Where-Object { $_.ProviderForLocalSite -eq $true })
+            if ($local.Count -eq 0) { $local = $locations }
+            $codes = @($local | ForEach-Object { [string]$_.SiteCode } | Where-Object { $_ -match '^[A-Za-z0-9]{3}$' } | Select-Object -Unique)
+            if ($codes.Count -ge 1) { return $codes[0].ToUpperInvariant() }
+        }
+        catch {
+            Write-Verbose ("Site code lookup on {0} failed: {1}" -f $ProviderMachineName, $_.Exception.Message)
+        }
+    }
+    throw 'The site code could not be discovered. Pass -SiteCode, or run from the ConfigMgr console PowerShell session, or pass -ProviderMachineName so the site code can be read from the SMS Provider.'
+}
+
+function Get-DiscoveredSqlSettings {
+    param(
+        [AllowEmptyString()][string]$SqlServer,
+        [AllowEmptyString()][string]$DatabaseName,
+        [bool]$DatabaseSpecified,
+        [AllowEmptyString()][string]$SiteCode,
+        [AllowEmptyString()][string]$ProviderMachineName
+    )
+    $sql = $SqlServer
+    $database = $DatabaseName
+
+    $needSql = [string]::IsNullOrWhiteSpace($sql)
+    $needDatabase = -not $DatabaseSpecified -or [string]::IsNullOrWhiteSpace($database)
+    if (-not $needSql -and -not $needDatabase) {
+        return [pscustomobject]@{ SqlServer = $sql.Trim(); DatabaseName = $database.Trim() }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($SiteCode) -and (Get-Command -Name Get-CMSiteRole -ErrorAction SilentlyContinue)) {
+        $previous = Get-Location
+        try {
+            if (Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue) {
+                Set-Location -Path "$($SiteCode):\" -ErrorAction Stop
+                if ($needSql) {
+                    $roles = @(Get-CMSiteRole -RoleName 'SMS SQL Server' -SiteCode $SiteCode -ErrorAction Stop | Where-Object { $null -ne $_ })
+                    foreach ($role in $roles) {
+                        foreach ($property in @('NetworkOSPath', 'ServerName', 'Name')) {
+                            if ($role.PSObject.Properties[$property] -and -not [string]::IsNullOrWhiteSpace([string]$role.$property)) {
+                                $candidate = ([string]$role.$property).Trim().TrimStart('\')
+                                if ($candidate) { $sql = $candidate; $needSql = $false; break }
+                            }
+                        }
+                        if (-not $needSql) { break }
+                    }
+                }
+            }
+        }
+        catch {
+            Write-Verbose ("Get-CMSiteRole did not return the SQL Server: {0}" -f $_.Exception.Message)
+        }
+        finally {
+            Set-Location -LiteralPath $previous.Path -ErrorAction SilentlyContinue
+        }
+    }
+
+    if (($needSql -or $needDatabase) -and -not [string]::IsNullOrWhiteSpace($ProviderMachineName) -and -not [string]::IsNullOrWhiteSpace($SiteCode)) {
+        try {
+            $definitions = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace ('root\sms\site_' + $SiteCode) -ClassName 'SMS_SCI_SiteDefinition' -ErrorAction Stop)
+            foreach ($definition in $definitions) {
+                if ($needSql -and $definition.PSObject.Properties['SQLServerName'] -and -not [string]::IsNullOrWhiteSpace([string]$definition.SQLServerName)) {
+                    $sql = ([string]$definition.SQLServerName).Trim()
+                    $needSql = $false
+                }
+                if ($needDatabase -and $definition.PSObject.Properties['SQLDatabaseName'] -and -not [string]::IsNullOrWhiteSpace([string]$definition.SQLDatabaseName)) {
+                    $database = ([string]$definition.SQLDatabaseName).Trim()
+                    $needDatabase = $false
+                }
+            }
+        }
+        catch {
+            Write-Verbose ("Site definition lookup failed: {0}" -f $_.Exception.Message)
+        }
+    }
+
+    if ($needSql -or [string]::IsNullOrWhiteSpace($sql)) {
+        throw 'The SQL Server could not be discovered. Pass -SqlServer, or pass -ProviderMachineName so the SQL Server can be read from the site.'
+    }
+    if ([string]::IsNullOrWhiteSpace($database)) {
+        $database = 'CM_' + $SiteCode
+    }
+    return [pscustomobject]@{ SqlServer = $sql.Trim(); DatabaseName = $database.Trim() }
+}
+
+
 function ConvertTo-JsonArray {
 # Windows PowerShell 5.1 writes a single piped object as {...} instead of [{...}].
 param([object[]]$Items)
@@ -33,6 +188,24 @@ return $json
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol =
 [Net.SecurityProtocolType]::Tls12
+
+$databaseSpecified = $PSBoundParameters.ContainsKey('DatabaseName') -and -not [string]::IsNullOrWhiteSpace($DatabaseName)
+if (-not (Get-Module -Name ConfigurationManager)) {
+    if ($env:SMS_ADMIN_UI_PATH) {
+        $psd1Path = (Split-Path $env:SMS_ADMIN_UI_PATH -Parent).TrimEnd('\') + '\ConfigurationManager.psd1'
+        Import-Module $psd1Path -ErrorAction SilentlyContinue
+    }
+}
+$provider = Get-DiscoveredProvider -ProviderMachineName $ProviderMachineName -SqlServer ''
+$SiteCode = Get-DiscoveredSiteCode -SiteCode $SiteCode -ProviderMachineName $provider
+$sqlSettings = Get-DiscoveredSqlSettings -SqlServer $SqlServer -DatabaseName $DatabaseName -DatabaseSpecified $databaseSpecified -SiteCode $SiteCode -ProviderMachineName $provider
+$SqlServer = $sqlSettings.SqlServer
+$DatabaseName = $sqlSettings.DatabaseName
+
+if ([string]::IsNullOrWhiteSpace($DestinationRoot)) { $DestinationRoot = 'C:\temp\dotnet' }
+if (-not ($DestinationRoot -match '^(\\\\|[A-Za-z]:[\/])')) {
+    $DestinationRoot = [System.IO.Path]::Combine([Environment]::CurrentDirectory, $DestinationRoot)
+}
 
 # 1. SQL DISTINCT query matching the collection-creation pattern
 $sql = @"
@@ -116,20 +289,23 @@ ARPDisplayName = $arpName
 $uniqueTargets = @($targets | Sort-Object Major, Version, Bitness)
 
 if ([string]::IsNullOrWhiteSpace($TargetsJsonPath)) {
-$TargetsJsonPath = Join-Path -Path $DestinationRoot -ChildPath 'cm-dotnet-targets.json'
+$TargetsJsonPath = $DestinationRoot.TrimEnd('\') + '\cm-dotnet-targets.json'
+}
+elseif (-not ($TargetsJsonPath -match '^(\\\\|[A-Za-z]:[\/])')) {
+$TargetsJsonPath = [System.IO.Path]::Combine([Environment]::CurrentDirectory, $TargetsJsonPath)
 }
 
 if ($PSCmdlet.ShouldProcess($DestinationRoot, 'Create destination folder')) {
-New-Item -Path $DestinationRoot -ItemType Directory -Force | Out-Null
+New-Item -Path (Get-FileSystemPath -Path $DestinationRoot) -ItemType Directory -Force | Out-Null
 }
 $targetsDir = Split-Path -Path $TargetsJsonPath -Parent
-if ($targetsDir -and -not (Test-Path -LiteralPath $targetsDir)) {
+if ($targetsDir -and -not (Test-Path -LiteralPath (Get-FileSystemPath -Path $targetsDir))) {
 if ($PSCmdlet.ShouldProcess($targetsDir, 'Create folder for targets JSON')) {
-New-Item -Path $targetsDir -ItemType Directory -Force | Out-Null
+New-Item -Path (Get-FileSystemPath -Path $targetsDir) -ItemType Directory -Force | Out-Null
 }
 }
 if ($PSCmdlet.ShouldProcess($TargetsJsonPath, 'Write targets JSON')) {
-ConvertTo-JsonArray -Items $uniqueTargets | Set-Content -LiteralPath $TargetsJsonPath -Encoding UTF8
+ConvertTo-JsonArray -Items $uniqueTargets | Set-Content -LiteralPath (Get-FileSystemPath -Path $TargetsJsonPath) -Encoding UTF8
 Write-Verbose "Saved $($uniqueTargets.Count) unique targets to $TargetsJsonPath"
 }
 
@@ -179,14 +355,14 @@ continue
 
 $url = [string]$fileEntry.url
 $fileName = [System.IO.Path]::GetFileName(([Uri]$url).LocalPath)
-$targetDir = Join-Path -Path $DestinationRoot -ChildPath "$($target.Version)-$($target.Bitness)"
-$targetFile = Join-Path -Path $targetDir -ChildPath $fileName
+$targetDir = $DestinationRoot.TrimEnd('\') + '\' + "$($target.Version)-$($target.Bitness)"
+$targetFile = $targetDir.TrimEnd('\') + '\' + $fileName
 
 $downloaded = $false
-if (-not (Test-Path -LiteralPath $targetFile) -or $Overwrite) {
+if (-not (Test-Path -LiteralPath (Get-FileSystemPath -Path $targetFile)) -or $Overwrite) {
 if ($PSCmdlet.ShouldProcess($targetFile, "Download .NET $($target.Version) ($($target.Bitness))")) {
-New-Item -Path $targetDir -ItemType Directory -Force | Out-Null
-Invoke-WebRequest -Uri $url -OutFile $targetFile -UseBasicParsing
+New-Item -Path (Get-FileSystemPath -Path $targetDir) -ItemType Directory -Force | Out-Null
+Invoke-WebRequest -Uri $url -OutFile (Get-FileSystemPath -Path $targetFile) -UseBasicParsing
 $downloaded = $true
 Write-Verbose "Downloaded .NET $($target.Version) ($($target.Bitness)) -> $targetFile"
 }
@@ -207,9 +383,9 @@ Downloaded = $downloaded
 }
 }
 
-$manifestPath = Join-Path -Path $DestinationRoot -ChildPath 'catalog.json'
+$manifestPath = $DestinationRoot.TrimEnd('\') + '\catalog.json'
 if ($PSCmdlet.ShouldProcess($manifestPath, 'Write catalog.json')) {
-ConvertTo-JsonArray -Items $manifest.ToArray() | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+ConvertTo-JsonArray -Items $manifest.ToArray() | Set-Content -LiteralPath (Get-FileSystemPath -Path $manifestPath) -Encoding UTF8
 Write-Verbose "Wrote manifest ($($manifest.Count) entries) to $manifestPath"
 }
 

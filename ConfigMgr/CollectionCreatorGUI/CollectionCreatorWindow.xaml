@@ -33,11 +33,11 @@
                 <GroupBox Header="Connect">
                     <StackPanel>
                         <TextBlock Text="Site code" />
-                        <TextBox x:Name="TxtSiteCode" Text="MCM" />
+                        <TextBox x:Name="TxtSiteCode" Text="" />
                         <TextBlock Text="SQL Server" />
                         <TextBox x:Name="TxtSqlServer" />
                         <TextBlock Text="Database" />
-                        <TextBox x:Name="TxtDatabase" Text="CM_DB" />
+                        <TextBox x:Name="TxtDatabase" Text="" />
                         <TextBlock Text="Provider for the CM drive (empty uses the SQL Server)" />
                         <TextBox x:Name="TxtProvider" />
                         <TextBlock Text="Discovery name filter (SQL LIKE)" />
@@ -59,7 +59,7 @@
                         <TextBlock Text="Limiting collection" />
                         <ComboBox x:Name="CmbLimiting" IsEditable="True" Text="All Systems" />
                         <TextBlock Text="Target folder" />
-                        <TextBox x:Name="TxtFolder" Text="Device Collections\Inventory\.NET Runtimes" />
+                        <TextBox x:Name="TxtFolder" Text="DeviceCollection\Inventory\.NET Runtimes" />
                         <TextBlock Text="Refresh every (days)" />
                         <TextBox x:Name="TxtRefreshDays" Text="7" />
                         <CheckBox x:Name="ChkDryRun" Content="Dry run (do not create or change anything)" IsChecked="True" Margin="0,4,0,6" />

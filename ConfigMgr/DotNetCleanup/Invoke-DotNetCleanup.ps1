@@ -40,11 +40,12 @@
 
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [string]$SiteCode = 'MCM',
+    [string]$SiteCode,
     [string]$SqlServer,
-    [string]$DatabaseName = 'CM_DB',
+    [string]$ProviderMachineName,
+    [string]$DatabaseName,
     [string]$LimitingCollectionName = 'All Systems',
-    [string]$CollectionFolderPath = 'Device Collections\Inventory\.NET Runtimes',
+    [string]$CollectionFolderPath = 'DeviceCollection\Inventory\.NET Runtimes',
     [int]$RefreshDays = 7,
     [string]$NameFilter = 'Microsoft Windows Desktop Runtime - %',
     [int[]]$MajorVersions = @(5, 6, 7, 8, 9, 10),
@@ -76,6 +77,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$script:runnerBound = $PSBoundParameters
 
 $here = $PSScriptRoot
 $steps = @(
@@ -91,17 +93,20 @@ function Get-StepArguments {
     $argsForStep = @{}
     switch ($Number) {
         1 {
-            $argsForStep['SiteCode'] = $SiteCode
-            $argsForStep['SqlServer'] = $SqlServer
-            $argsForStep['DatabaseName'] = $DatabaseName
+            if (-not [string]::IsNullOrWhiteSpace($SiteCode)) { $argsForStep['SiteCode'] = $SiteCode }
+            if (-not [string]::IsNullOrWhiteSpace($SqlServer)) { $argsForStep['SqlServer'] = $SqlServer }
+            if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) { $argsForStep['ProviderMachineName'] = $ProviderMachineName }
+            if ($script:runnerBound.ContainsKey('DatabaseName') -and -not [string]::IsNullOrWhiteSpace($DatabaseName)) { $argsForStep['DatabaseName'] = $DatabaseName }
             $argsForStep['LimitingCollectionName'] = $LimitingCollectionName
             $argsForStep['CollectionFolderPath'] = $CollectionFolderPath
             $argsForStep['RefreshDays'] = $RefreshDays
             $argsForStep['NameFilter'] = $NameFilter
         }
         2 {
-            $argsForStep['SqlServer'] = $SqlServer
-            $argsForStep['DatabaseName'] = $DatabaseName
+            if (-not [string]::IsNullOrWhiteSpace($SqlServer)) { $argsForStep['SqlServer'] = $SqlServer }
+            if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) { $argsForStep['ProviderMachineName'] = $ProviderMachineName }
+            if (-not [string]::IsNullOrWhiteSpace($SiteCode)) { $argsForStep['SiteCode'] = $SiteCode }
+            if ($script:runnerBound.ContainsKey('DatabaseName') -and -not [string]::IsNullOrWhiteSpace($DatabaseName)) { $argsForStep['DatabaseName'] = $DatabaseName }
             $argsForStep['NameFilter'] = $NameFilter
             $argsForStep['MajorVersions'] = $MajorVersions
             $argsForStep['DestinationRoot'] = $DestinationRoot
@@ -110,8 +115,9 @@ function Get-StepArguments {
             if ($Overwrite) { $argsForStep['Overwrite'] = $true }
         }
         3 {
-            $argsForStep['SiteCode'] = $SiteCode
+            if (-not [string]::IsNullOrWhiteSpace($SiteCode)) { $argsForStep['SiteCode'] = $SiteCode }
             if (-not [string]::IsNullOrWhiteSpace($SqlServer)) { $argsForStep['SqlServer'] = $SqlServer }
+            if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) { $argsForStep['ProviderMachineName'] = $ProviderMachineName }
             $argsForStep['DestinationRoot'] = $DestinationRoot
             if (-not [string]::IsNullOrWhiteSpace($TargetsJsonPath)) { $argsForStep['TargetsJsonPath'] = $TargetsJsonPath }
             $argsForStep['FileServerPath'] = $FileServerPath
@@ -123,8 +129,9 @@ function Get-StepArguments {
             $argsForStep['MaximumRuntimeMins'] = $MaximumRuntimeMins
         }
         4 {
-            $argsForStep['SiteCode'] = $SiteCode
+            if (-not [string]::IsNullOrWhiteSpace($SiteCode)) { $argsForStep['SiteCode'] = $SiteCode }
             if (-not [string]::IsNullOrWhiteSpace($SqlServer)) { $argsForStep['SqlServer'] = $SqlServer }
+            if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) { $argsForStep['ProviderMachineName'] = $ProviderMachineName }
             $argsForStep['DestinationRoot'] = $DestinationRoot
             if (-not [string]::IsNullOrWhiteSpace($RemovalJsonPath)) { $argsForStep['RemovalJsonPath'] = $RemovalJsonPath }
             $argsForStep['CollectionNamePrefix'] = $CollectionNamePrefix
@@ -161,8 +168,8 @@ foreach ($step in $steps) {
         Write-Host ("Skipping step {0}." -f $step.Number)
         continue
     }
-    $path = Join-Path -Path $here -ChildPath $step.File
-    if (-not (Test-Path -LiteralPath $path)) {
+    $path = $here.TrimEnd('\') + '\' + $step.File
+    if (-not (Test-Path -LiteralPath ('Microsoft.PowerShell.Core\FileSystem::' + $path))) {
         throw "Step script not found: $path"
     }
     Write-Host ''

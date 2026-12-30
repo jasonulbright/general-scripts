@@ -21,19 +21,53 @@ The staged folder can live on a share instead of `C:\temp\dotnet`. Pass that fol
 .\Invoke-DotNetCleanup.ps1 -SiteCode MCM -SqlServer cm01 -DestinationRoot '\\server\share\dotnet' -FileServerPath '\\fileserver\sccm$' -DistributionPointGroupName 'All DPs' -WhatIf
 ```
 
+
+## Site code and SQL Server
+
+`-SiteCode`, `-SqlServer`, and `-DatabaseName` are optional. A blank value is discovered. The scripts do not prompt for them. If discovery fails, the script stops with a message that says which value to pass.
+
+Site code, in this order:
+
+1. `-SiteCode`
+2. The current location, when it is a ConfigMgr site drive
+3. The only ConfigMgr site drive in the session
+4. `SUITE_CM_SITECODE` or `APP_PACKAGER_SITE`
+5. WMI on the SMS Provider, `root\sms`, class `SMS_ProviderLocation`, preferring `ProviderForLocalSite`
+
+SMS Provider, in this order:
+
+1. `-ProviderMachineName`
+2. `APP_PACKAGER_CM_PROVIDER` or `SUITE_CM_PROVIDER`
+3. The root of the only ConfigMgr site drive
+4. `-SqlServer`, when it was passed
+5. This computer name
+
+SQL Server and database, in this order:
+
+1. The values passed in
+2. `Get-CMSiteRole -RoleName 'SMS SQL Server'` when the Configuration Manager module and the site drive are available
+3. WMI on the provider, `root\sms\site_<site code>`, class `SMS_SCI_SiteDefinition`, properties `SQLServerName` and `SQLDatabaseName`
+4. For the database only, `CM_<site code>`
+
+The runner passes these values through only when they are supplied, so each step can discover a blank value.
+
+
 ## Step 1
 
 Creates a collection named exactly `<ARP display name>` for each distinct `ARPDisplayName` whose product name matches `-NameFilter`, for example `Microsoft Windows Desktop Runtime - 10.0.12 (x64)`. Existing collections are skipped. The collections are moved to `-CollectionFolderPath`.
 
 | Parameter | Default |
 |-----------|---------|
-| `-SiteCode` | required |
-| `-SqlServer` | required |
-| `-DatabaseName` | `CM_DB` |
+| `-SiteCode` | discovered when omitted |
+| `-SqlServer` | discovered when omitted |
+| `-ProviderMachineName` | discovered when omitted; the SMS Provider used for WMI and for a new site drive |
+| `-DatabaseName` | discovered when omitted; otherwise `CM_<site code>` |
 | `-LimitingCollectionName` | `All Systems` |
-| `-CollectionFolderPath` | `Device Collections\Inventory\.NET Runtimes` |
+| `-CollectionFolderPath` | `DeviceCollection\Inventory\.NET Runtimes` |
 | `-RefreshDays` | 7 |
 | `-NameFilter` | `Microsoft Windows Desktop Runtime - %` |
+
+The console shows this folder as Device Collections. The site drive path is `DeviceCollection`, with no space and no trailing s. Step 1 builds it as `"$($SiteCode):\DeviceCollection\..."`. A path that starts with `Device Collections` is rewritten to `DeviceCollection`. Missing subfolders are created one level at a time.
 
 The collections in the console may be under Device Collections > Applications > ARP > .NET, with limiting collection "Patching - All Workstations". Pass `-CollectionFolderPath` and `-LimitingCollectionName` to match that.
 
@@ -48,8 +82,10 @@ It writes:
 
 | Parameter | Default |
 |-----------|---------|
-| `-SqlServer` | required |
-| `-DatabaseName` | `CM_DB` |
+| `-SqlServer` | discovered when omitted |
+| `-SiteCode` | discovered when omitted |
+| `-ProviderMachineName` | discovered when omitted |
+| `-DatabaseName` | discovered when omitted; otherwise `CM_<site code>` |
 | `-NameFilter` | `Microsoft Windows Desktop Runtime - %` |
 | `-MajorVersions` | 5, 6, 7, 8, 9, 10 |
 | `-DestinationRoot` | `C:\temp\dotnet` |
@@ -78,8 +114,9 @@ Detection is a folder-exists check:
 
 | Parameter | Default |
 |-----------|---------|
-| `-SiteCode` | `MCM` |
-| `-SqlServer` | empty; used only if the site drive does not exist |
+| `-SiteCode` | discovered when omitted |
+| `-SqlServer` | used as the SMS Provider only when no provider name is found |
+| `-ProviderMachineName` | discovered when omitted |
 | `-DestinationRoot` | `C:\temp\dotnet` |
 | `-TargetsJsonPath` | `<DestinationRoot>\cm-dotnet-targets.json` |
 | `-FileServerPath` | `\\fileserver\sccm$` |
@@ -120,8 +157,9 @@ Step 4 only creates deployments. It neither distributes content nor checks distr
 
 | Parameter | Default |
 |-----------|---------|
-| `-SiteCode` | `MCM` |
-| `-SqlServer` | empty; used only if the site drive does not exist |
+| `-SiteCode` | discovered when omitted |
+| `-SqlServer` | used as the SMS Provider only when no provider name is found |
+| `-ProviderMachineName` | discovered when omitted |
 | `-DestinationRoot` | `C:\temp\dotnet` |
 | `-RemovalJsonPath` | `<DestinationRoot>\dotnet-removal.json` |
 | `-CollectionNamePrefix` | empty |
@@ -173,3 +211,10 @@ Checked against Microsoft Learn:
 - [SMS_InstalledSoftware](https://learn.microsoft.com/en-us/intune/configmgr/develop/reference/core/clients/client-classes/sms_installedsoftware-client-wmi-class), which lists `ARPDisplayName`
 
 The scripts were not run against a ConfigMgr site or Windows PowerShell 5.1.
+
+## Folder path, prompts, and PowerShell 5.1 audit
+
+- Step 1 and the runner used `Device Collections` as the folder root. The site drive folder is `DeviceCollection`. The default is now `DeviceCollection\Inventory\.NET Runtimes`.
+- Site drive paths are built as `"$($SiteCode):\"`, including `Set-Location` and `Move-CMObject -FolderPath`. The earlier site-drive variable assignment was removed.
+- Step 1 prompted for `-SiteCode`, and Step 2 prompted for `-SqlServer`, because those parameters were mandatory. They are optional now and are discovered as described above.
+- File paths are read and written through `FileSystem::` or without `Join-Path`, so a session that is on the site drive can still use a local or UNC folder.

@@ -2,17 +2,18 @@
 
 [CmdletBinding(SupportsShouldProcess)]
 param(
-[Parameter(Mandatory)]
 [string]$SiteCode,
 
-[Parameter(Mandatory)]
 [string]$SqlServer,
 
-[string]$DatabaseName = 'CM_DB',
+[Alias('ProviderMachineName')]
+[string]$ProviderMachineName,
+
+[string]$DatabaseName,
 
 [string]$LimitingCollectionName = 'All Systems',
 
-[string]$CollectionFolderPath = 'Device Collections\Inventory\.NET Runtimes',
+[string]$CollectionFolderPath = 'DeviceCollection\Inventory\.NET Runtimes',
 
 [int]$RefreshDays = 7,
 
@@ -22,10 +23,182 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Get-FileSystemPath {
+    param([Parameter(Mandatory)][string]$Path)
+    if ($Path -like 'Microsoft.PowerShell.Core\FileSystem::*') { return $Path }
+    return ('Microsoft.PowerShell.Core\FileSystem::' + $Path)
+}
+
+function ConvertTo-DeviceCollectionFolderPath {
+    param([AllowEmptyString()][string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    $normalized = $Path.Trim().Replace('/', '\')
+    $normalized = [regex]::Replace($normalized, '^[A-Za-z0-9]{3}:\\', '')
+    $parts = @($normalized -split '\\' | Where-Object { $_ -ne '' })
+    if ($parts.Count -eq 0) { return '' }
+    if ($parts[0] -in @('Device Collections', 'DeviceCollections', 'Device Collection')) {
+        $parts[0] = 'DeviceCollection'
+    }
+    elseif ($parts[0] -ne 'DeviceCollection') {
+        $parts = @('DeviceCollection') + $parts
+    }
+    return ($parts -join '\')
+}
+
+function Get-CmSiteDrives {
+    return @(Get-PSDrive -PSProvider CMSite -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
+}
+
+function Get-DiscoveredProvider {
+    param(
+        [AllowEmptyString()][string]$ProviderMachineName,
+        [AllowEmptyString()][string]$SqlServer
+    )
+    if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) { return $ProviderMachineName.Trim() }
+    foreach ($name in @('APP_PACKAGER_CM_PROVIDER', 'SUITE_CM_PROVIDER')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim() }
+    }
+    $drives = @(Get-CmSiteDrives)
+    if ($drives.Count -eq 1 -and -not [string]::IsNullOrWhiteSpace([string]$drives[0].Root)) {
+        return ([string]$drives[0].Root).TrimEnd('\')
+    }
+    if (-not [string]::IsNullOrWhiteSpace($SqlServer)) { return $SqlServer.Trim() }
+    return $env:COMPUTERNAME
+}
+
+function Get-DiscoveredSiteCode {
+    param(
+        [AllowEmptyString()][string]$SiteCode,
+        [AllowEmptyString()][string]$ProviderMachineName
+    )
+    if (-not [string]::IsNullOrWhiteSpace($SiteCode)) { return $SiteCode.Trim().ToUpperInvariant() }
+
+    $location = Get-Location
+    if ($location.Drive -and $location.Drive.Provider -and $location.Drive.Provider.Name -eq 'CMSite' -and $location.Drive.Name -match '^[A-Za-z0-9]{3}$') {
+        return $location.Drive.Name.ToUpperInvariant()
+    }
+    $drives = @(Get-CmSiteDrives | Where-Object { $_.Name -match '^[A-Za-z0-9]{3}$' })
+    if ($drives.Count -eq 1) { return $drives[0].Name.ToUpperInvariant() }
+
+    foreach ($name in @('SUITE_CM_SITECODE', 'APP_PACKAGER_SITE')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if ($value -and $value.Trim() -match '^[A-Za-z0-9]{3}$') { return $value.Trim().ToUpperInvariant() }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) {
+        try {
+            $locations = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace 'root\sms' -ClassName 'SMS_ProviderLocation' -ErrorAction Stop)
+            $local = @($locations | Where-Object { $_.ProviderForLocalSite -eq $true })
+            if ($local.Count -eq 0) { $local = $locations }
+            $codes = @($local | ForEach-Object { [string]$_.SiteCode } | Where-Object { $_ -match '^[A-Za-z0-9]{3}$' } | Select-Object -Unique)
+            if ($codes.Count -ge 1) { return $codes[0].ToUpperInvariant() }
+        }
+        catch {
+            Write-Verbose ("Site code lookup on {0} failed: {1}" -f $ProviderMachineName, $_.Exception.Message)
+        }
+    }
+    throw 'The site code could not be discovered. Pass -SiteCode, or run from the ConfigMgr console PowerShell session, or pass -ProviderMachineName so the site code can be read from the SMS Provider.'
+}
+
+function Get-DiscoveredSqlSettings {
+    param(
+        [AllowEmptyString()][string]$SqlServer,
+        [AllowEmptyString()][string]$DatabaseName,
+        [bool]$DatabaseSpecified,
+        [AllowEmptyString()][string]$SiteCode,
+        [AllowEmptyString()][string]$ProviderMachineName
+    )
+    $sql = $SqlServer
+    $database = $DatabaseName
+
+    $needSql = [string]::IsNullOrWhiteSpace($sql)
+    $needDatabase = -not $DatabaseSpecified -or [string]::IsNullOrWhiteSpace($database)
+    if (-not $needSql -and -not $needDatabase) {
+        return [pscustomobject]@{ SqlServer = $sql.Trim(); DatabaseName = $database.Trim() }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($SiteCode) -and (Get-Command -Name Get-CMSiteRole -ErrorAction SilentlyContinue)) {
+        $previous = Get-Location
+        try {
+            if (Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue) {
+                Set-Location -Path "$($SiteCode):\" -ErrorAction Stop
+                if ($needSql) {
+                    $roles = @(Get-CMSiteRole -RoleName 'SMS SQL Server' -SiteCode $SiteCode -ErrorAction Stop | Where-Object { $null -ne $_ })
+                    foreach ($role in $roles) {
+                        foreach ($property in @('NetworkOSPath', 'ServerName', 'Name')) {
+                            if ($role.PSObject.Properties[$property] -and -not [string]::IsNullOrWhiteSpace([string]$role.$property)) {
+                                $candidate = ([string]$role.$property).Trim().TrimStart('\')
+                                if ($candidate) { $sql = $candidate; $needSql = $false; break }
+                            }
+                        }
+                        if (-not $needSql) { break }
+                    }
+                }
+            }
+        }
+        catch {
+            Write-Verbose ("Get-CMSiteRole did not return the SQL Server: {0}" -f $_.Exception.Message)
+        }
+        finally {
+            Set-Location -LiteralPath $previous.Path -ErrorAction SilentlyContinue
+        }
+    }
+
+    if (($needSql -or $needDatabase) -and -not [string]::IsNullOrWhiteSpace($ProviderMachineName) -and -not [string]::IsNullOrWhiteSpace($SiteCode)) {
+        try {
+            $definitions = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace ('root\sms\site_' + $SiteCode) -ClassName 'SMS_SCI_SiteDefinition' -ErrorAction Stop)
+            foreach ($definition in $definitions) {
+                if ($needSql -and $definition.PSObject.Properties['SQLServerName'] -and -not [string]::IsNullOrWhiteSpace([string]$definition.SQLServerName)) {
+                    $sql = ([string]$definition.SQLServerName).Trim()
+                    $needSql = $false
+                }
+                if ($needDatabase -and $definition.PSObject.Properties['SQLDatabaseName'] -and -not [string]::IsNullOrWhiteSpace([string]$definition.SQLDatabaseName)) {
+                    $database = ([string]$definition.SQLDatabaseName).Trim()
+                    $needDatabase = $false
+                }
+            }
+        }
+        catch {
+            Write-Verbose ("Site definition lookup failed: {0}" -f $_.Exception.Message)
+        }
+    }
+
+    if ($needSql -or [string]::IsNullOrWhiteSpace($sql)) {
+        throw 'The SQL Server could not be discovered. Pass -SqlServer, or pass -ProviderMachineName so the SQL Server can be read from the site.'
+    }
+    if ([string]::IsNullOrWhiteSpace($database)) {
+        $database = 'CM_' + $SiteCode
+    }
+    return [pscustomobject]@{ SqlServer = $sql.Trim(); DatabaseName = $database.Trim() }
+}
+
+
 $created = 0
 $skipped = 0
 $declined = 0
 $failed = 0
+
+$databaseSpecified = $PSBoundParameters.ContainsKey('DatabaseName') -and -not [string]::IsNullOrWhiteSpace($DatabaseName)
+$provider = Get-DiscoveredProvider -ProviderMachineName $ProviderMachineName -SqlServer ''
+if (-not (Get-Module -Name ConfigurationManager)) {
+    if ($env:SMS_ADMIN_UI_PATH) {
+        $psd1Path = (Split-Path $env:SMS_ADMIN_UI_PATH -Parent).TrimEnd('\') + '\ConfigurationManager.psd1'
+        Import-Module $psd1Path -ErrorAction SilentlyContinue
+    }
+}
+$SiteCode = Get-DiscoveredSiteCode -SiteCode $SiteCode -ProviderMachineName $provider
+if (-not (Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue)) {
+    try {
+        New-PSDrive -Name $SiteCode -PSProvider CMSite -Root $provider -Scope Global -ErrorAction Stop | Out-Null
+    }
+    catch {
+        Write-Verbose ("Site drive was not created before SQL discovery: {0}" -f $_.Exception.Message)
+    }
+}
+$sqlSettings = Get-DiscoveredSqlSettings -SqlServer $SqlServer -DatabaseName $DatabaseName -DatabaseSpecified $databaseSpecified -SiteCode $SiteCode -ProviderMachineName $provider
+$SqlServer = $sqlSettings.SqlServer
+$DatabaseName = $sqlSettings.DatabaseName
 
 # 1. Query distinct .NET runtime ARPDisplayName values from CM_DB
 $sqlQuery = @"
@@ -72,27 +245,27 @@ if (-not (Get-Module -Name ConfigurationManager)) {
 if (-not $env:SMS_ADMIN_UI_PATH) {
 throw "SMS_ADMIN_UI_PATH is not set. Run from a system with the ConfigMgr console installed."
 }
-$psd1Path = Join-Path (Split-Path $env:SMS_ADMIN_UI_PATH -Parent) 'ConfigurationManager.psd1'
+$psd1Path = (Split-Path $env:SMS_ADMIN_UI_PATH -Parent).TrimEnd('\') + '\ConfigurationManager.psd1'
 Import-Module $psd1Path
 }
 
 $originalLocation = Get-Location
-$siteDrive = "${SiteCode}:"
-if (-not (Get-PSDrive -Name $SiteCode -ErrorAction SilentlyContinue)) {
-New-PSDrive -Name $SiteCode -PSProvider CMSite -Root $SqlServer | Out-Null
+if (-not (Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue)) {
+New-PSDrive -Name $SiteCode -PSProvider CMSite -Root $provider | Out-Null
 }
 
 try {
-Set-Location $siteDrive
+Set-Location "$($SiteCode):\"
 
 # Ensure target console folder exists (System Center Dudes folder pattern)
-$folderRoot = "$siteDrive\$CollectionFolderPath"
+$CollectionFolderPath = ConvertTo-DeviceCollectionFolderPath -Path $CollectionFolderPath
+$folderRoot = "$($SiteCode):\$CollectionFolderPath"
 if (-not (Test-Path -Path $folderRoot)) {
 $parts = $CollectionFolderPath -split '\\'
-$current = $siteDrive
+$current = "$($SiteCode):\"
 for ($i = 0; $i -lt $parts.Count; $i++) {
 $parent = $current
-$current = "$current\$($parts[$i])"
+$current = $current.TrimEnd("\") + "\" + $parts[$i]
 if (-not (Test-Path -Path $current)) {
 if ($PSCmdlet.ShouldProcess($current, 'Create console folder')) {
 New-Item -Path $parent -Name $parts[$i] | Out-Null

@@ -376,7 +376,7 @@ function Import-CmModule {
     if (-not $env:SMS_ADMIN_UI_PATH) {
         throw 'SMS_ADMIN_UI_PATH is not set. Run from a system with the ConfigMgr console installed.'
     }
-    $psd1Path = Join-Path (Split-Path $env:SMS_ADMIN_UI_PATH -Parent) 'ConfigurationManager.psd1'
+    $psd1Path = (Split-Path $env:SMS_ADMIN_UI_PATH -Parent).TrimEnd('\') + '\ConfigurationManager.psd1'
     Import-Module $psd1Path -ErrorAction Stop
 }
 
@@ -386,10 +386,10 @@ function Connect-CmDrive {
         [Parameter(Mandatory)][string]$Provider
     )
     Import-CmModule
-    if (-not (Get-PSDrive -Name $SiteCode -ErrorAction SilentlyContinue)) {
+    if (-not (Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue)) {
         New-PSDrive -Name $SiteCode -PSProvider CMSite -Root $Provider -Scope Global -ErrorAction Stop | Out-Null
     }
-    Set-Location -Path ($SiteCode + ':') -ErrorAction Stop
+    Set-Location -Path "$($SiteCode):\" -ErrorAction Stop
 }
 
 function Get-CmCollectionNames {
@@ -409,18 +409,18 @@ function Test-CmCollectionExists {
 function New-CmConsoleFolder {
     param(
         [Parameter(Mandatory)][string]$SiteCode,
-        [Parameter(Mandatory)][string]$CollectionFolderPath,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$CollectionFolderPath,
         [switch]$DryRun
     )
-    $siteDrive = $SiteCode + ':'
-    $folderRoot = "$siteDrive\$CollectionFolderPath"
-    if ([string]::IsNullOrWhiteSpace($CollectionFolderPath)) { return $siteDrive }
+    $CollectionFolderPath = ConvertTo-DeviceCollectionFolderPath -Path $CollectionFolderPath
+    $folderRoot = "$($SiteCode):\$CollectionFolderPath"
+    if ([string]::IsNullOrWhiteSpace($CollectionFolderPath)) { return "$($SiteCode):\" }
     if (-not (Test-Path -Path $folderRoot)) {
         $parts = $CollectionFolderPath -split '\\'
-        $current = $siteDrive
+        $current = "$($SiteCode):\"
         for ($i = 0; $i -lt $parts.Count; $i++) {
             $parent = $current
-            $current = "$current\$($parts[$i])"
+            $current = $current.TrimEnd("\") + "\" + $parts[$i]
             if (-not (Test-Path -Path $current)) {
                 if (-not $DryRun) {
                     New-Item -Path $parent -Name $parts[$i] | Out-Null
@@ -555,6 +555,156 @@ function New-RequiredInstallDeployment {
     return ('Created Required install deployment: {0} -> {1}' -f $ApplicationName, $CollectionName)
 }
 
+function Get-FileSystemPath {
+    param([Parameter(Mandatory)][string]$Path)
+    if ($Path -like 'Microsoft.PowerShell.Core\FileSystem::*') { return $Path }
+    return ('Microsoft.PowerShell.Core\FileSystem::' + $Path)
+}
+
+function ConvertTo-DeviceCollectionFolderPath {
+    param([AllowEmptyString()][string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    $normalized = $Path.Trim().Replace('/', '\')
+    $normalized = [regex]::Replace($normalized, '^[A-Za-z0-9]{3}:\\', '')
+    $parts = @($normalized -split '\\' | Where-Object { $_ -ne '' })
+    if ($parts.Count -eq 0) { return '' }
+    if ($parts[0] -in @('Device Collections', 'DeviceCollections', 'Device Collection')) {
+        $parts[0] = 'DeviceCollection'
+    }
+    elseif ($parts[0] -ne 'DeviceCollection') {
+        $parts = @('DeviceCollection') + $parts
+    }
+    return ($parts -join '\')
+}
+
+function Get-CmSiteDrives {
+    return @(Get-PSDrive -PSProvider CMSite -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
+}
+
+function Get-DiscoveredProvider {
+    param(
+        [AllowEmptyString()][string]$ProviderMachineName,
+        [AllowEmptyString()][string]$SqlServer
+    )
+    if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) { return $ProviderMachineName.Trim() }
+    foreach ($name in @('APP_PACKAGER_CM_PROVIDER', 'SUITE_CM_PROVIDER')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim() }
+    }
+    $drives = @(Get-CmSiteDrives)
+    if ($drives.Count -eq 1 -and -not [string]::IsNullOrWhiteSpace([string]$drives[0].Root)) {
+        return ([string]$drives[0].Root).TrimEnd('\')
+    }
+    if (-not [string]::IsNullOrWhiteSpace($SqlServer)) { return $SqlServer.Trim() }
+    return $env:COMPUTERNAME
+}
+
+function Get-DiscoveredSiteCode {
+    param(
+        [AllowEmptyString()][string]$SiteCode,
+        [AllowEmptyString()][string]$ProviderMachineName
+    )
+    if (-not [string]::IsNullOrWhiteSpace($SiteCode)) { return $SiteCode.Trim().ToUpperInvariant() }
+
+    $location = Get-Location
+    if ($location.Drive -and $location.Drive.Provider -and $location.Drive.Provider.Name -eq 'CMSite' -and $location.Drive.Name -match '^[A-Za-z0-9]{3}$') {
+        return $location.Drive.Name.ToUpperInvariant()
+    }
+    $drives = @(Get-CmSiteDrives | Where-Object { $_.Name -match '^[A-Za-z0-9]{3}$' })
+    if ($drives.Count -eq 1) { return $drives[0].Name.ToUpperInvariant() }
+
+    foreach ($name in @('SUITE_CM_SITECODE', 'APP_PACKAGER_SITE')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if ($value -and $value.Trim() -match '^[A-Za-z0-9]{3}$') { return $value.Trim().ToUpperInvariant() }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) {
+        try {
+            $locations = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace 'root\sms' -ClassName 'SMS_ProviderLocation' -ErrorAction Stop)
+            $local = @($locations | Where-Object { $_.ProviderForLocalSite -eq $true })
+            if ($local.Count -eq 0) { $local = $locations }
+            $codes = @($local | ForEach-Object { [string]$_.SiteCode } | Where-Object { $_ -match '^[A-Za-z0-9]{3}$' } | Select-Object -Unique)
+            if ($codes.Count -ge 1) { return $codes[0].ToUpperInvariant() }
+        }
+        catch {
+            Write-Verbose ("Site code lookup on {0} failed: {1}" -f $ProviderMachineName, $_.Exception.Message)
+        }
+    }
+    throw 'The site code could not be discovered. Pass -SiteCode, or run from the ConfigMgr console PowerShell session, or pass -ProviderMachineName so the site code can be read from the SMS Provider.'
+}
+
+function Get-DiscoveredSqlSettings {
+    param(
+        [AllowEmptyString()][string]$SqlServer,
+        [AllowEmptyString()][string]$DatabaseName,
+        [bool]$DatabaseSpecified,
+        [AllowEmptyString()][string]$SiteCode,
+        [AllowEmptyString()][string]$ProviderMachineName
+    )
+    $sql = $SqlServer
+    $database = $DatabaseName
+
+    $needSql = [string]::IsNullOrWhiteSpace($sql)
+    $needDatabase = -not $DatabaseSpecified -or [string]::IsNullOrWhiteSpace($database)
+    if (-not $needSql -and -not $needDatabase) {
+        return [pscustomobject]@{ SqlServer = $sql.Trim(); DatabaseName = $database.Trim() }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($SiteCode) -and (Get-Command -Name Get-CMSiteRole -ErrorAction SilentlyContinue)) {
+        $previous = Get-Location
+        try {
+            if (Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue) {
+                Set-Location -Path "$($SiteCode):\" -ErrorAction Stop
+                if ($needSql) {
+                    $roles = @(Get-CMSiteRole -RoleName 'SMS SQL Server' -SiteCode $SiteCode -ErrorAction Stop | Where-Object { $null -ne $_ })
+                    foreach ($role in $roles) {
+                        foreach ($property in @('NetworkOSPath', 'ServerName', 'Name')) {
+                            if ($role.PSObject.Properties[$property] -and -not [string]::IsNullOrWhiteSpace([string]$role.$property)) {
+                                $candidate = ([string]$role.$property).Trim().TrimStart('\')
+                                if ($candidate) { $sql = $candidate; $needSql = $false; break }
+                            }
+                        }
+                        if (-not $needSql) { break }
+                    }
+                }
+            }
+        }
+        catch {
+            Write-Verbose ("Get-CMSiteRole did not return the SQL Server: {0}" -f $_.Exception.Message)
+        }
+        finally {
+            Set-Location -LiteralPath $previous.Path -ErrorAction SilentlyContinue
+        }
+    }
+
+    if (($needSql -or $needDatabase) -and -not [string]::IsNullOrWhiteSpace($ProviderMachineName) -and -not [string]::IsNullOrWhiteSpace($SiteCode)) {
+        try {
+            $definitions = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace ('root\sms\site_' + $SiteCode) -ClassName 'SMS_SCI_SiteDefinition' -ErrorAction Stop)
+            foreach ($definition in $definitions) {
+                if ($needSql -and $definition.PSObject.Properties['SQLServerName'] -and -not [string]::IsNullOrWhiteSpace([string]$definition.SQLServerName)) {
+                    $sql = ([string]$definition.SQLServerName).Trim()
+                    $needSql = $false
+                }
+                if ($needDatabase -and $definition.PSObject.Properties['SQLDatabaseName'] -and -not [string]::IsNullOrWhiteSpace([string]$definition.SQLDatabaseName)) {
+                    $database = ([string]$definition.SQLDatabaseName).Trim()
+                    $needDatabase = $false
+                }
+            }
+        }
+        catch {
+            Write-Verbose ("Site definition lookup failed: {0}" -f $_.Exception.Message)
+        }
+    }
+
+    if ($needSql -or [string]::IsNullOrWhiteSpace($sql)) {
+        throw 'The SQL Server could not be discovered. Pass -SqlServer, or pass -ProviderMachineName so the SQL Server can be read from the site.'
+    }
+    if ([string]::IsNullOrWhiteSpace($database)) {
+        $database = 'CM_' + $SiteCode
+    }
+    return [pscustomobject]@{ SqlServer = $sql.Trim(); DatabaseName = $database.Trim() }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne [System.Threading.ApartmentState]::STA) {
@@ -565,7 +715,7 @@ if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne [System.Thr
 
 Add-Type -AssemblyName 'PresentationFramework', 'PresentationCore', 'WindowsBase', 'System.Xaml'
 
-$xamlPath = Join-Path -Path $PSScriptRoot -ChildPath 'CollectionCreatorWindow.xaml'
+$xamlPath = $PSScriptRoot.TrimEnd('\') + '\CollectionCreatorWindow.xaml'
 [xml]$xmlWindow = Get-Content -LiteralPath $xamlPath -Raw
 $reader = New-Object -TypeName 'System.Xml.XmlNodeReader' -ArgumentList @($xmlWindow)
 $window = [System.Windows.Markup.XamlReader]::Load($reader)
@@ -584,7 +734,7 @@ $script:discovered = @()
 $script:plans = @()
 $script:view = $null
 $script:work = $null
-$script:logPath = Join-Path -Path $env:TEMP -ChildPath 'CollectionCreatorGui.log'
+$script:logPath = $env:TEMP.TrimEnd('\') + '\CollectionCreatorGui.log'
 
 function Write-UiLog {
     param([string]$Message)
@@ -600,9 +750,7 @@ function Set-UiStatus {
 }
 
 function Get-ProviderName {
-    $provider = $ui.TxtProvider.Text.Trim()
-    if ([string]::IsNullOrWhiteSpace($provider)) { $provider = $ui.TxtSqlServer.Text.Trim() }
-    return $provider
+    return (Get-DiscoveredProvider -ProviderMachineName $ui.TxtProvider.Text.Trim() -SqlServer $ui.TxtSqlServer.Text.Trim())
 }
 
 function Get-SelectedRows {
@@ -675,6 +823,16 @@ $script:worker = {
     try {
         . $ScriptPath
         $State.Step = [string]$Job.Kind
+        try { Import-CmModule } catch { $State.Log.Add(('Configuration Manager module was not loaded: {0}' -f $_.Exception.Message)) }
+        $provider = Get-DiscoveredProvider -ProviderMachineName ([string]$Job.Provider) -SqlServer ([string]$Job.SqlServer)
+        $Job.SiteCode = Get-DiscoveredSiteCode -SiteCode ([string]$Job.SiteCode) -ProviderMachineName $provider
+        $Job.Provider = $provider
+        if ([string]$Job.Kind -eq 'Discover') {
+            $databaseSpecified = -not [string]::IsNullOrWhiteSpace([string]$Job.DatabaseName)
+            $sqlSettings = Get-DiscoveredSqlSettings -SqlServer ([string]$Job.SqlServer) -DatabaseName ([string]$Job.DatabaseName) -DatabaseSpecified $databaseSpecified -SiteCode ([string]$Job.SiteCode) -ProviderMachineName $provider
+            $Job.SqlServer = $sqlSettings.SqlServer
+            $Job.DatabaseName = $sqlSettings.DatabaseName
+        }
         switch ([string]$Job.Kind) {
             'Discover' {
                 $rows = @(Read-DiscoveredSoftware -SqlServer $Job.SqlServer -DatabaseName $Job.DatabaseName -NameFilter $Job.NameFilter)
@@ -827,10 +985,6 @@ $script:timer.Add_Tick({
     })
 
 function Assert-ConnectionFields {
-    if ([string]::IsNullOrWhiteSpace($ui.TxtSiteCode.Text) -or [string]::IsNullOrWhiteSpace($ui.TxtSqlServer.Text)) {
-        [System.Windows.MessageBox]::Show('Enter the site code and the SQL Server.', 'Collection creator') | Out-Null
-        return $false
-    }
     return $true
 }
 
@@ -973,4 +1127,20 @@ $ui.BtnDeploy.Add_Click({
 Add-Type -AssemblyName 'System.Windows.Forms'
 $ui.DpDeadline.SelectedDate = (Get-Date).Date
 Write-UiLog ('Log file: {0}' -f $script:logPath)
+try {
+    try { Import-CmModule } catch { Write-Verbose $_.Exception.Message }
+    $prefillProvider = Get-DiscoveredProvider -ProviderMachineName $ui.TxtProvider.Text.Trim() -SqlServer ''
+    if ([string]::IsNullOrWhiteSpace($ui.TxtProvider.Text)) { $ui.TxtProvider.Text = $prefillProvider }
+    if ([string]::IsNullOrWhiteSpace($ui.TxtSiteCode.Text)) {
+        $ui.TxtSiteCode.Text = Get-DiscoveredSiteCode -SiteCode '' -ProviderMachineName $prefillProvider
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ui.TxtSiteCode.Text) -and ([string]::IsNullOrWhiteSpace($ui.TxtSqlServer.Text) -or [string]::IsNullOrWhiteSpace($ui.TxtDatabase.Text))) {
+        $sqlSettings = Get-DiscoveredSqlSettings -SqlServer $ui.TxtSqlServer.Text.Trim() -DatabaseName $ui.TxtDatabase.Text.Trim() -DatabaseSpecified (-not [string]::IsNullOrWhiteSpace($ui.TxtDatabase.Text)) -SiteCode $ui.TxtSiteCode.Text.Trim() -ProviderMachineName $prefillProvider
+        if ([string]::IsNullOrWhiteSpace($ui.TxtSqlServer.Text)) { $ui.TxtSqlServer.Text = $sqlSettings.SqlServer }
+        if ([string]::IsNullOrWhiteSpace($ui.TxtDatabase.Text)) { $ui.TxtDatabase.Text = $sqlSettings.DatabaseName }
+    }
+}
+catch {
+    Write-UiLog ('Connection fields were not prefilled: {0}' -f $_.Exception.Message)
+}
 [void]$window.ShowDialog()

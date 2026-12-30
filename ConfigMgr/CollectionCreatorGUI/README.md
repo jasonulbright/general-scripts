@@ -60,7 +60,7 @@ A collection that already exists is marked **Already exists** and is skipped.
 | Field | Default |
 |-------|---------|
 | Limiting collection | `All Systems`, the Step 1 default. The list is filled with the device collections after Discover. |
-| Target folder | `Device Collections\Inventory\.NET Runtimes`, the Step 1 default |
+| Target folder | `DeviceCollection\Inventory\.NET Runtimes`, the Step 1 default |
 | Refresh every (days) | 7 |
 
 Each collection is handled separately. A failure on one row is logged, and the other rows continue.
@@ -97,3 +97,14 @@ The log pane shows each step. The same lines are written to `%TEMP%\CollectionCr
 ## Not verified
 
 This proof of concept has not been run on Windows, on Windows PowerShell 5.1, or against a ConfigMgr site. The non-UI logic was tested with mocks on Linux.
+
+## Connection fields
+
+Site code, SQL Server, database, and provider can be left blank. On startup the window tries to fill them. Discover also fills a blank site code or SQL Server before it queries.
+
+The site code comes from the current ConfigMgr site drive, the only site drive, `SUITE_CM_SITECODE` or `APP_PACKAGER_SITE`, or WMI `SMS_ProviderLocation` on the SMS Provider.
+
+The SQL Server and database come from `Get-CMSiteRole -RoleName 'SMS SQL Server'` when the site drive is available, or from WMI `SMS_SCI_SiteDefinition` (`SQLServerName`, `SQLDatabaseName`). If the database is still blank, `CM_<site code>` is used.
+
+The target folder default is `DeviceCollection\Inventory\.NET Runtimes`. Paths are built as `"$($SiteCode):\DeviceCollection\..."`.
+
