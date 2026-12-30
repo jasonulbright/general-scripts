@@ -5,6 +5,7 @@ All notable changes to General Scripts are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **ConfigMgr/CollectionCreatorGUI/** -- proof of concept. A WPF window discovers installed software by ARP display name and version, with a device count, and creates one device collection per app or one per version. Per-version collections can use EQ, LT or GT. LT and GT rules list the discovered versions that satisfy the comparison as numbers. The window previews the name and WQL, can refresh an LT or GT rule, exports checked rows to the DotNetCleanup removal JSON, and can deploy a matching application as a Required install to an LT collection.
 - **ConfigMgr/DotNetCleanup/** -- four steps and a runner for Microsoft Windows Desktop Runtime cleanup. Step 1 creates a device collection for each installed runtime. Step 2 downloads the installers. Step 3 creates one application per version and bitness. Step 4 deploys selected applications as Required Uninstall deployments to the matching collections, with a removal JSON and an optional keep-latest protection for the newest .NET 10 and 11 releases of each bitness. Steps 1 and 2 were corrected after an audit.
 - **Dev/PSFuse/** -- an experiment. PSFuse combines a PowerShell pipeline into one compiled C# loop and runs the stock engine when it cannot. The folder has the source, 93 tests, the benchmark suite, 10 graphs and 7 example scripts.
 

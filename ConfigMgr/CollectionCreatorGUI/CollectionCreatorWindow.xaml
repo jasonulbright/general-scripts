@@ -1,0 +1,151 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Collection creator" Width="1360" Height="860" MinWidth="1040" MinHeight="680"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="12,4" />
+            <Setter Property="Margin" Value="0,0,8,6" />
+            <Setter Property="MinWidth" Value="90" />
+        </Style>
+        <Style TargetType="GroupBox">
+            <Setter Property="Margin" Value="0,0,0,8" />
+            <Setter Property="Padding" Value="6" />
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Padding" Value="3,2" />
+            <Setter Property="Margin" Value="0,1,0,4" />
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Margin" Value="0,1,0,4" />
+        </Style>
+    </Window.Resources>
+    <DockPanel Margin="10">
+        <Border DockPanel.Dock="Bottom" BorderBrush="#8A8A8A" BorderThickness="0,1,0,0" Padding="0,6,0,0" Margin="0,8,0,0">
+            <DockPanel>
+                <ProgressBar x:Name="BarProgress" DockPanel.Dock="Right" Width="160" Height="14" IsIndeterminate="True" Visibility="Hidden" />
+                <TextBlock x:Name="TxtStatus" Text="Ready." VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+        </Border>
+
+        <ScrollViewer DockPanel.Dock="Left" Width="330" VerticalScrollBarVisibility="Auto" Margin="0,0,10,0">
+            <StackPanel>
+                <GroupBox Header="Connect">
+                    <StackPanel>
+                        <TextBlock Text="Site code" />
+                        <TextBox x:Name="TxtSiteCode" Text="MCM" />
+                        <TextBlock Text="SQL Server" />
+                        <TextBox x:Name="TxtSqlServer" />
+                        <TextBlock Text="Database" />
+                        <TextBox x:Name="TxtDatabase" Text="CM_DB" />
+                        <TextBlock Text="Provider for the CM drive (empty uses the SQL Server)" />
+                        <TextBox x:Name="TxtProvider" />
+                        <TextBlock Text="Discovery name filter (SQL LIKE)" />
+                        <TextBox x:Name="TxtDiscoverFilter" Text="%" />
+                        <Button x:Name="BtnDiscover" Content="Discover" HorizontalAlignment="Left" />
+                    </StackPanel>
+                </GroupBox>
+
+                <GroupBox Header="Collections">
+                    <StackPanel>
+                        <RadioButton x:Name="RbAllVersions" GroupName="Mode" Content="One collection per app, all versions" IsChecked="True" Margin="0,2" />
+                        <RadioButton x:Name="RbPerVersion" GroupName="Mode" Content="One collection per version" Margin="0,2,0,6" />
+                        <TextBlock Text="Comparison for per-version collections" />
+                        <ComboBox x:Name="CmbComparison" SelectedIndex="0">
+                            <ComboBoxItem Content="EQ" />
+                            <ComboBoxItem Content="LT" />
+                            <ComboBoxItem Content="GT" />
+                        </ComboBox>
+                        <TextBlock Text="Limiting collection" />
+                        <ComboBox x:Name="CmbLimiting" IsEditable="True" Text="All Systems" />
+                        <TextBlock Text="Target folder" />
+                        <TextBox x:Name="TxtFolder" Text="Device Collections\Inventory\.NET Runtimes" />
+                        <TextBlock Text="Refresh every (days)" />
+                        <TextBox x:Name="TxtRefreshDays" Text="7" />
+                        <CheckBox x:Name="ChkDryRun" Content="Dry run (do not create or change anything)" IsChecked="True" Margin="0,4,0,6" />
+                        <WrapPanel>
+                            <Button x:Name="BtnPreview" Content="Preview" />
+                            <Button x:Name="BtnCreate" Content="Create collections" />
+                            <Button x:Name="BtnRefreshRules" Content="Refresh rules" />
+                        </WrapPanel>
+                    </StackPanel>
+                </GroupBox>
+
+                <GroupBox Header="Export">
+                    <Button x:Name="BtnExport" Content="Export checked rows to removal JSON" HorizontalAlignment="Left" />
+                </GroupBox>
+
+                <GroupBox Header="Deployment helper">
+                    <StackPanel>
+                        <TextBlock Text="Application name pattern (empty uses the .NET name, or App version)" TextWrapping="Wrap" />
+                        <TextBox x:Name="TxtAppPattern" />
+                        <TextBlock Text="Deadline" />
+                        <DockPanel Margin="0,1,0,4">
+                            <TextBox x:Name="TxtDeadlineTime" DockPanel.Dock="Right" Width="70" Text="17:00" Margin="6,1,0,4" />
+                            <DatePicker x:Name="DpDeadline" />
+                        </DockPanel>
+                        <Button x:Name="BtnDeploy" Content="Deploy as Required install" HorizontalAlignment="Left" IsEnabled="False" />
+                    </StackPanel>
+                </GroupBox>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="2*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                <Button x:Name="BtnSelectAll" Content="Select filtered" DockPanel.Dock="Right" />
+                <Button x:Name="BtnSelectNone" Content="Select none" DockPanel.Dock="Right" />
+                <TextBlock Text="Name" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <TextBox x:Name="TxtNameFilter" Width="220" Margin="0,0,12,0" />
+                <TextBlock Text="Version" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <TextBox x:Name="TxtVersionFilter" Width="140" />
+            </DockPanel>
+
+            <DataGrid x:Name="GridApps" Grid.Row="1" AutoGenerateColumns="False" CanUserAddRows="False"
+                      SelectionMode="Extended" HeadersVisibility="Column" GridLinesVisibility="Horizontal">
+                <DataGrid.Columns>
+                    <DataGridCheckBoxColumn Header="" Binding="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="36" />
+                    <DataGridTextColumn Header="ARP display name" Binding="{Binding ArpDisplayName}" Width="*" IsReadOnly="True" />
+                    <DataGridTextColumn Header="App" Binding="{Binding AppName}" Width="220" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="90" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Bitness" Binding="{Binding Bitness}" Width="70" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Devices" Binding="{Binding DeviceCount}" Width="70" IsReadOnly="True" />
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <TextBlock Grid.Row="2" Text="Preview" FontWeight="SemiBold" Margin="0,8,0,4" />
+            <DataGrid x:Name="GridPreview" Grid.Row="3" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True"
+                      SelectionMode="Single" HeadersVisibility="Column">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Collection" Binding="{Binding Name}" Width="320" />
+                    <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="140" />
+                    <DataGridTextColumn Header="Comparison" Binding="{Binding Comparison}" Width="90" />
+                    <DataGridTextColumn Header="Versions in rule" Binding="{Binding VersionList}" Width="*" />
+                </DataGrid.Columns>
+            </DataGrid>
+            <TextBox x:Name="TxtWql" Grid.Row="3" Visibility="Collapsed" />
+
+            <DockPanel Grid.Row="4" Margin="0,8,0,4">
+                <TextBlock Text="Selected collection WQL" FontWeight="SemiBold" />
+            </DockPanel>
+            <Grid Grid.Row="5">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <TextBox x:Name="TxtWqlPreview" Grid.Row="0" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
+                         VerticalScrollBarVisibility="Auto" FontFamily="Consolas" Margin="0,0,0,6" />
+                <TextBox x:Name="TxtLog" Grid.Row="1" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
+                         VerticalScrollBarVisibility="Auto" FontFamily="Consolas" />
+            </Grid>
+        </Grid>
+    </DockPanel>
+</Window>
