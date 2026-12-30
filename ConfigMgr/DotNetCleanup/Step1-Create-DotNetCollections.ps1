@@ -12,7 +12,7 @@ param(
 
 [string]$LimitingCollectionName = 'All Systems',
 
-[string]$CollectionFolderPath = 'DeviceCollection\Inventory\.NET Runtimes',
+[string]$CollectionFolderPath = 'Inventory\.NET Runtimes',
 
 [int]$RefreshDays = 7,
 

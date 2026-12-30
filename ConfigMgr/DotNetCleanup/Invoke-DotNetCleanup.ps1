@@ -45,7 +45,7 @@ param(
     [string]$ProviderMachineName,
     [string]$DatabaseName,
     [string]$LimitingCollectionName = 'All Systems',
-    [string]$CollectionFolderPath = 'DeviceCollection\Inventory\.NET Runtimes',
+    [string]$CollectionFolderPath = 'Inventory\.NET Runtimes',
     [int]$RefreshDays = 7,
     [string]$NameFilter = 'Microsoft Windows Desktop Runtime - %',
     [int[]]$MajorVersions = @(5, 6, 7, 8, 9, 10),

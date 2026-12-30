@@ -61,8 +61,13 @@
                         </ComboBox>
                         <TextBlock Text="Limiting collection" />
                         <TextBox x:Name="TxtLimiting" Text="All Systems" />
-                        <TextBlock Text="Target folder" />
-                        <TextBox x:Name="TxtFolder" Text="DeviceCollection\Inventory\.NET Runtimes" />
+                        <TextBlock Text="Target folder (under DeviceCollection\)" />
+                        <DockPanel Margin="0,1,0,4">
+                            <Border DockPanel.Dock="Left" Background="#F0F0F0" BorderBrush="#ABADB3" BorderThickness="1,1,0,1" Padding="5,2">
+                                <TextBlock x:Name="LblFolderRoot" Text="DeviceCollection\" VerticalAlignment="Center" Foreground="#444444" />
+                            </Border>
+                            <TextBox x:Name="TxtFolder" Text="Inventory\.NET Runtimes" Margin="0" />
+                        </DockPanel>
                         <TextBlock Text="Refresh every (days)" />
                         <TextBox x:Name="TxtRefreshDays" Text="7" />
                         <CheckBox x:Name="ChkDryRun" Content="Dry run (do not create or change anything)" IsChecked="True" Margin="0,4,0,6" />
@@ -115,7 +120,11 @@
             <DataGrid x:Name="GridApps" Grid.Row="1" AutoGenerateColumns="False" CanUserAddRows="False"
                       SelectionMode="Extended" HeadersVisibility="Column" GridLinesVisibility="Horizontal">
                 <DataGrid.Columns>
-                    <DataGridCheckBoxColumn Header="" Binding="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="36" />
+                    <DataGridCheckBoxColumn Binding="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="38" CanUserSort="False">
+                        <DataGridCheckBoxColumn.Header>
+                            <CheckBox x:Name="ChkSelectAllHeader" IsThreeState="False" ToolTip="Select / deselect all visible rows" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </DataGridCheckBoxColumn.Header>
+                    </DataGridCheckBoxColumn>
                     <DataGridTextColumn Header="ARP display name" Binding="{Binding ArpDisplayName}" Width="*" IsReadOnly="True" />
                     <DataGridTextColumn Header="App" Binding="{Binding AppName}" Width="220" IsReadOnly="True" />
                     <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="90" IsReadOnly="True" />

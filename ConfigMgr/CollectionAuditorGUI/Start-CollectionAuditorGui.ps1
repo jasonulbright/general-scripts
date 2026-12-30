@@ -1,0 +1,2582 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Proof of concept: a WPF window that audits ConfigMgr collections via read-only SQL
+    and performs mass cleanup through ConfigMgr provider cmdlets.
+
+.DESCRIPTION
+    Reads collections, folder paths, query rules, deployments, dependencies, and RBAC
+    admin-to-collection scope assignments directly from the ConfigMgr site database
+    (read-only SQL). Never writes to the database.
+
+    Mass deletion uses only Configuration Manager provider cmdlets:
+    Remove-CMCollectionFromAdministrativeUser and Remove-CMCollection.
+    Built-in collections (SMS*) and collections with external dependents are protected.
+
+.EXAMPLE
+    .\Start-CollectionAuditorGui.ps1
+#>
+[CmdletBinding()]
+param(
+    [string]$InitialSessionSiteCode = '',
+    [string]$InitialSessionProvider = ''
+)
+
+Set-StrictMode -Version Latest
+
+function Add-AuditorLogFile {
+    param([string]$Path, $Lock, [string]$Line)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return }
+    try {
+        [System.Threading.Monitor]::Enter($Lock)
+        try {
+            [System.IO.File]::AppendAllText($Path, $Line + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))
+        }
+        finally {
+            [System.Threading.Monitor]::Exit($Lock)
+        }
+    }
+    catch {
+        Write-Verbose $_.Exception.Message
+    }
+}
+
+function Write-AuditorLog {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Message,
+        [switch]$Stage
+    )
+    $context = Get-Variable -Name auditorContext -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $context) {
+        Write-Verbose $Message
+        return
+    }
+    $lock = $context.LogLock
+    [System.Threading.Monitor]::Enter($lock)
+    try {
+        $elapsed = $context.Watch.Elapsed.TotalSeconds
+        if ($Stage) {
+            $context.Step = $Message
+            $context.StepStarted = $elapsed
+            $context.StepNumber = [int]$context.StepNumber + 1
+        }
+        $line = '[{0}] [+{1} s] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'), $elapsed.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture), $Message
+        if ([bool]$context.Cancelled) { $line += ' [cancelled run]' }
+        Add-AuditorLogFile -Path ([string]$context.LogPath) -Lock $lock -Line $line
+        [void]$context.Log.Add($line)
+    }
+    finally {
+        [System.Threading.Monitor]::Exit($lock)
+    }
+}
+
+function Write-AuditorDiscoveryFailure {
+    param([Parameter(Mandatory)][string]$Message)
+    Write-AuditorLog -Message ('WARNING: ' + $Message)
+}
+
+function Receive-AuditorLog {
+    param([Parameter(Mandatory)]$Work)
+    $lines = New-Object 'System.Collections.Generic.List[string]'
+    $state = $Work.State
+    $lock = $state.LogLock
+    [System.Threading.Monitor]::Enter($lock)
+    try {
+        while ([int]$Work.LogIndex -lt $state.Log.Count) {
+            $lines.Add([string]$state.Log[[int]$Work.LogIndex])
+            $Work.LogIndex = [int]$Work.LogIndex + 1
+        }
+    }
+    finally {
+        [System.Threading.Monitor]::Exit($lock)
+    }
+    return $lines.ToArray()
+}
+
+function Get-AuditorJobValue {
+    param([Parameter(Mandatory)][hashtable]$Job, [Parameter(Mandatory)][string]$Key)
+    if ($Job.ContainsKey($Key) -and $null -ne $Job[$Key]) { return ([string]$Job[$Key]).Trim() }
+    return ''
+}
+
+function Get-AuditorExceptionMessage {
+    param($Exception)
+    if ($null -eq $Exception) { return '' }
+    $messages = New-Object 'System.Collections.Generic.List[string]'
+    $current = $Exception
+    while ($null -ne $current) {
+        if (-not [string]::IsNullOrWhiteSpace($current.Message) -and -not $messages.Contains($current.Message)) {
+            $messages.Add($current.Message)
+        }
+        $current = $current.InnerException
+    }
+    return ($messages -join ' -> ')
+}
+
+function Test-AuditorInvalidColumn {
+    param($Exception, [Parameter(Mandatory)][string]$ColumnName)
+    $current = $Exception
+    while ($null -ne $current) {
+        if ($current -is [System.Data.SqlClient.SqlException] -and $current.Number -eq 207) {
+            if ([string]::IsNullOrWhiteSpace($ColumnName) -or $current.Message.IndexOf($ColumnName, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                return $true
+            }
+        }
+        $current = $current.InnerException
+    }
+    return $false
+}
+
+function Get-AuditorConnectionString {
+    param([Parameter(Mandatory)][string]$SqlServer, [Parameter(Mandatory)][string]$DatabaseName)
+    return "Server=$SqlServer;Database=$DatabaseName;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Connect Timeout=15;"
+}
+
+function New-AuditorSqlConnection {
+    param([Parameter(Mandatory)][string]$SqlServer, [Parameter(Mandatory)][string]$DatabaseName)
+    $connectionString = Get-AuditorConnectionString -SqlServer $SqlServer -DatabaseName $DatabaseName
+    return (New-Object -TypeName 'System.Data.SqlClient.SqlConnection' -ArgumentList @($connectionString))
+}
+
+function New-AuditorSqlCommand {
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [Parameter(Mandatory)][string]$Query,
+        [int]$CommandTimeout = 600
+    )
+    $command = $Connection.CreateCommand()
+    $command.CommandText = $Query
+    $command.CommandTimeout = $CommandTimeout
+    return $command
+}
+
+function Open-AuditorSqlConnection {
+    param([Parameter(Mandatory)][string]$SqlServer, [Parameter(Mandatory)][string]$DatabaseName)
+    Write-AuditorLog -Stage -Message ('Opening SQL connection to {0}\{1} (connect timeout 15 s).' -f $SqlServer, $DatabaseName)
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $connection = New-AuditorSqlConnection -SqlServer $SqlServer -DatabaseName $DatabaseName
+    try {
+        $connection.Open()
+        Write-AuditorLog ('SQL connection opened in {0:N1} s.' -f $watch.Elapsed.TotalSeconds)
+        return $connection
+    }
+    catch {
+        $connection.Dispose()
+        throw
+    }
+}
+
+function ConvertTo-CollectionTypeText {
+    param([int]$CollectionType)
+    switch ($CollectionType) {
+        1 { return 'User' }
+        2 { return 'Device' }
+        default { return ('Type {0}' -f $CollectionType) }
+    }
+}
+
+function ConvertTo-RefreshTypeText {
+    param([int]$RefreshType)
+    switch ($RefreshType) {
+        1 { return 'Manual' }
+        2 { return 'Periodic' }
+        4 { return 'Incremental' }
+        6 { return 'Incremental + Periodic' }
+        default { return ('Type {0}' -f $RefreshType) }
+    }
+}
+
+function ConvertTo-FeatureTypeText {
+    param([int]$FeatureType)
+    switch ($FeatureType) {
+        1 { return 'Application' }
+        2 { return 'Package / Program' }
+        3 { return 'Mobile Program' }
+        4 { return 'Script' }
+        5 { return 'Software Update' }
+        6 { return 'Baseline' }
+        7 { return 'Task Sequence' }
+        8 { return 'Content Distribution' }
+        9 { return 'Distribution Point Group' }
+        10 { return 'Distribution Point Health' }
+        11 { return 'Configuration Policy' }
+        default { return ('Feature {0}' -f $FeatureType) }
+    }
+}
+
+function ConvertTo-DeploymentIntentText {
+    param([int]$DeploymentIntent)
+    switch ($DeploymentIntent) {
+        1 { return 'Required' }
+        2 { return 'Available' }
+        3 { return 'Simulate' }
+        default { return ('Intent {0}' -f $DeploymentIntent) }
+    }
+}
+
+function ConvertTo-RelationshipTypeText {
+    param([int]$RelationshipType)
+    switch ($RelationshipType) {
+        1 { return 'Limiting' }
+        2 { return 'Include' }
+        3 { return 'Exclude' }
+        default { return ('Type {0}' -f $RelationshipType) }
+    }
+}
+
+function Format-CollectionFolderPath {
+    param([AllowEmptyString()][AllowNull()][string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    $clean = $Path.Trim()
+    if ($clean -match '^[A-Za-z0-9]{3}:\\?(.*)$') { $clean = $Matches[1] }
+    $clean = $clean.Trim('\')
+    if ([string]::IsNullOrWhiteSpace($clean)) { return '' }
+    $parts = @($clean -split '\\+' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($parts.Count -eq 0) { return '' }
+    if ($parts[0] -in @('DeviceCollection', 'Device Collections', 'DeviceCollections', 'Device Collection', 'UserCollection', 'User Collections', 'UserCollections', 'User Collection')) {
+        if ($parts.Count -eq 1) { return '' }
+        $parts = @($parts[1..($parts.Count - 1)])
+    }
+    return ($parts -join '\')
+}
+
+function Format-AuditTimestamp {
+    param($Value)
+    if ($null -eq $Value -or $Value -is [System.DBNull]) { return '' }
+    if ($Value -is [DateTime]) {
+        return $Value.ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture)
+    }
+    return ([string]$Value).Trim()
+}
+
+function Get-AuditCollectionsSql {
+    param([switch]$WithoutLastRefreshTime)
+    if ($WithoutLastRefreshTime) {
+        return @"
+SELECT
+    CollectionID,
+    Name,
+    CollectionType,
+    MemberCount,
+    RefreshType,
+    LastMemberChangeTime,
+    CAST(NULL AS datetime) AS LastRefreshTime,
+    LimitToCollectionID,
+    LimitToCollectionName
+FROM v_Collection
+ORDER BY Name
+"@
+    }
+    return @"
+SELECT
+    CollectionID,
+    Name,
+    CollectionType,
+    MemberCount,
+    RefreshType,
+    LastMemberChangeTime,
+    LastRefreshTime,
+    LimitToCollectionID,
+    LimitToCollectionName
+FROM v_Collection
+ORDER BY Name
+"@
+}
+
+function Read-AuditCollections {
+    param([Parameter(Mandatory)]$Connection)
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    $query = Get-AuditCollectionsSql
+    Write-AuditorLog -Stage -Message 'Reading collections from v_Collection.'
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $cmd = $null
+    $reader = $null
+    try {
+        try {
+            $cmd = New-AuditorSqlCommand -Connection $Connection -Query $query -CommandTimeout 600
+            $reader = $cmd.ExecuteReader()
+        }
+        catch {
+            if (-not (Test-AuditorInvalidColumn -Exception $_.Exception -ColumnName 'LastRefreshTime')) { throw }
+            if ($null -ne $cmd) { $cmd.Dispose(); $cmd = $null }
+            Write-AuditorLog 'v_Collection has no LastRefreshTime column; retrying with LastMemberChangeTime only.'
+            $cmd = New-AuditorSqlCommand -Connection $Connection -Query (Get-AuditCollectionsSql -WithoutLastRefreshTime) -CommandTimeout 600
+            $reader = $cmd.ExecuteReader()
+        }
+        while ($reader.Read()) {
+            $id = if ($reader.IsDBNull(0)) { '' } else { ([string]$reader.GetValue(0)).Trim() }
+            if (-not $id) { continue }
+            $name = if ($reader.IsDBNull(1)) { '' } else { ([string]$reader.GetValue(1)).Trim() }
+            $type = if ($reader.IsDBNull(2)) { 0 } else { [int]$reader.GetValue(2) }
+            $members = if ($reader.IsDBNull(3)) { 0 } else { [int]$reader.GetValue(3) }
+            $refresh = if ($reader.IsDBNull(4)) { 0 } else { [int]$reader.GetValue(4) }
+            $lastMember = if ($reader.IsDBNull(5)) { $null } else { $reader.GetValue(5) }
+            $lastRefresh = if ($reader.IsDBNull(6)) { $null } else { $reader.GetValue(6) }
+            $limitId = if ($reader.IsDBNull(7)) { '' } else { ([string]$reader.GetValue(7)).Trim() }
+            $limitName = if ($reader.IsDBNull(8)) { '' } else { ([string]$reader.GetValue(8)).Trim() }
+
+            $rows.Add([pscustomobject]@{
+                    CollectionID = $id
+                    Name = $name
+                    CollectionTypeCode = $type
+                    MemberCount = $members
+                    RefreshTypeCode = $refresh
+                    LastMemberChangeTime = $lastMember
+                    LastRefreshTime = $lastRefresh
+                    LimitToCollectionID = $limitId
+                    LimitToCollectionName = $limitName
+                })
+        }
+    }
+    finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+        if ($null -ne $cmd) { $cmd.Dispose() }
+    }
+    Write-AuditorLog ('Read {0} collections in {1:N1} s.' -f $rows.Count, $watch.Elapsed.TotalSeconds)
+    return $rows.ToArray()
+}
+
+function Read-AuditDependencies {
+    param([Parameter(Mandatory)]$Connection)
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    $query = @"
+SELECT
+    SourceCollectionID,
+    DependentCollectionID,
+    RelationshipType
+FROM vSMS_CollectionDependencies
+"@
+    Write-AuditorLog -Stage -Message 'Reading collection dependencies from vSMS_CollectionDependencies.'
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $cmd = $null
+    $reader = $null
+    try {
+        $cmd = New-AuditorSqlCommand -Connection $Connection -Query $query -CommandTimeout 600
+        $reader = $cmd.ExecuteReader()
+        while ($reader.Read()) {
+            $source = if ($reader.IsDBNull(0)) { '' } else { ([string]$reader.GetValue(0)).Trim() }
+            $dependent = if ($reader.IsDBNull(1)) { '' } else { ([string]$reader.GetValue(1)).Trim() }
+            $relType = if ($reader.IsDBNull(2)) { 0 } else { [int]$reader.GetValue(2) }
+            if (-not $source -or -not $dependent) { continue }
+            $rows.Add([pscustomobject]@{
+                    SourceCollectionID = $source
+                    DependentCollectionID = $dependent
+                    RelationshipType = $relType
+                })
+        }
+        Write-AuditorLog ('Read {0} dependency links in {1:N1} s.' -f $rows.Count, $watch.Elapsed.TotalSeconds)
+        return [pscustomobject]@{ Rows = $rows.ToArray(); Available = $true; Source = 'vSMS_CollectionDependencies' }
+    }
+    catch {
+        Write-AuditorLog ('WARNING: Could not read vSMS_CollectionDependencies ({0}). Falling back to LimitToCollectionID from v_Collection; Include/Exclude dependencies will not be shown.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
+        return [pscustomobject]@{ Rows = @(); Available = $false; Source = 'Fallback' }
+    }
+    finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+        if ($null -ne $cmd) { $cmd.Dispose() }
+    }
+}
+
+function Read-AuditDeployments {
+    param([Parameter(Mandatory)]$Connection)
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    $query = @"
+SELECT
+    CollectionID,
+    SoftwareName,
+    FeatureType,
+    DeploymentIntent,
+    DeploymentTime,
+    AssignmentID,
+    OfferID,
+    PackageID
+FROM v_DeploymentSummary
+WHERE CollectionID IS NOT NULL
+"@
+    Write-AuditorLog -Stage -Message 'Reading deployments from v_DeploymentSummary.'
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $cmd = $null
+    $reader = $null
+    try {
+        $cmd = New-AuditorSqlCommand -Connection $Connection -Query $query -CommandTimeout 600
+        $reader = $cmd.ExecuteReader()
+        while ($reader.Read()) {
+            $id = if ($reader.IsDBNull(0)) { '' } else { ([string]$reader.GetValue(0)).Trim() }
+            if (-not $id) { continue }
+            $software = if ($reader.IsDBNull(1)) { '' } else { ([string]$reader.GetValue(1)).Trim() }
+            $feature = if ($reader.IsDBNull(2)) { 0 } else { [int]$reader.GetValue(2) }
+            $intent = if ($reader.IsDBNull(3)) { 0 } else { [int]$reader.GetValue(3) }
+            $depTime = if ($reader.IsDBNull(4)) { $null } else { $reader.GetValue(4) }
+            $assignId = if ($reader.IsDBNull(5)) { '' } else { ([string]$reader.GetValue(5)).Trim() }
+            $offerId = if ($reader.IsDBNull(6)) { '' } else { ([string]$reader.GetValue(6)).Trim() }
+            $pkgId = if ($reader.IsDBNull(7)) { '' } else { ([string]$reader.GetValue(7)).Trim() }
+            $depId = if ($assignId) { $assignId } elseif ($offerId) { $offerId } else { $pkgId }
+            $rows.Add([pscustomobject]@{
+                    CollectionID = $id
+                    SoftwareName = if ($software) { $software } else { $depId }
+                    FeatureType = $feature
+                    FeatureTypeText = ConvertTo-FeatureTypeText -FeatureType $feature
+                    DeploymentIntent = $intent
+                    IntentText = ConvertTo-DeploymentIntentText -DeploymentIntent $intent
+                    DeploymentTime = Format-AuditTimestamp -Value $depTime
+                    DeploymentID = $depId
+                })
+        }
+        Write-AuditorLog ('Read {0} deployment rows in {1:N1} s.' -f $rows.Count, $watch.Elapsed.TotalSeconds)
+        return [pscustomobject]@{ Rows = $rows.ToArray(); Available = $true }
+    }
+    catch {
+        Write-AuditorLog ('WARNING: Could not read v_DeploymentSummary ({0}). Deployment counts will be 0.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
+        return [pscustomobject]@{ Rows = @(); Available = $false }
+    }
+    finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+        if ($null -ne $cmd) { $cmd.Dispose() }
+    }
+}
+
+function Read-AuditAdminAssignments {
+    param([Parameter(Mandatory)]$Connection)
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    $primarySql = @"
+SELECT DISTINCT
+    p.CategoryID AS CollectionID,
+    a.AdminID,
+    p.LogonName,
+    p.RoleName
+FROM vRBAC_Permissions p
+LEFT JOIN v_Admins a ON a.LogonName = p.LogonName
+WHERE p.CategoryTypeID = 1
+  AND p.CategoryID IS NOT NULL
+ORDER BY p.CategoryID, p.LogonName
+"@
+    $fallbackSql = @"
+SELECT DISTINCT
+    cp.CategoryID AS CollectionID,
+    a.AdminID,
+    a.LogonName,
+    CAST('' AS nvarchar(256)) AS RoleName
+FROM V_CategoryPermissions cp
+INNER JOIN v_Admins a ON a.AdminID = cp.AdminID
+WHERE cp.CategoryTypeID = 1
+  AND cp.CategoryID IS NOT NULL
+ORDER BY cp.CategoryID, a.LogonName
+"@
+    Write-AuditorLog -Stage -Message 'Reading RBAC admin-to-collection scope assignments.'
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $usedSource = 'vRBAC_Permissions + v_Admins'
+    $cmd = $null
+    $reader = $null
+    try {
+        try {
+            $cmd = New-AuditorSqlCommand -Connection $Connection -Query $primarySql -CommandTimeout 600
+            $reader = $cmd.ExecuteReader()
+        }
+        catch {
+            $firstErr = Get-AuditorExceptionMessage -Exception $_.Exception
+            if ($null -ne $cmd) { $cmd.Dispose(); $cmd = $null }
+            Write-AuditorLog ('vRBAC_Permissions query failed ({0}). Falling back to V_CategoryPermissions + v_Admins.' -f $firstErr)
+            $usedSource = 'V_CategoryPermissions + v_Admins'
+            $cmd = New-AuditorSqlCommand -Connection $Connection -Query $fallbackSql -CommandTimeout 600
+            $reader = $cmd.ExecuteReader()
+        }
+        while ($reader.Read()) {
+            $id = if ($reader.IsDBNull(0)) { '' } else { ([string]$reader.GetValue(0)).Trim() }
+            $adminId = if ($reader.IsDBNull(1)) { 0 } else { [int]$reader.GetValue(1) }
+            $logon = if ($reader.IsDBNull(2)) { '' } else { ([string]$reader.GetValue(2)).Trim() }
+            $role = if ($reader.IsDBNull(3)) { '' } else { ([string]$reader.GetValue(3)).Trim() }
+            if (-not $id -or (-not $logon -and $adminId -le 0)) { continue }
+            $rows.Add([pscustomobject]@{
+                    CollectionID = $id
+                    AdminID = $adminId
+                    LogonName = $logon
+                    RoleName = $role
+                })
+        }
+        Write-AuditorLog ('Read {0} admin scope rows from {1} in {2:N1} s.' -f $rows.Count, $usedSource, $watch.Elapsed.TotalSeconds)
+        return [pscustomobject]@{ Rows = $rows.ToArray(); Available = $true; Source = $usedSource }
+    }
+    catch {
+        Write-AuditorLog ('WARNING: Could not read RBAC admin scope views ({0}). Admin scope counts will be 0.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
+        return [pscustomobject]@{ Rows = @(); Available = $false; Source = 'Unavailable' }
+    }
+    finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+        if ($null -ne $cmd) { $cmd.Dispose() }
+    }
+}
+
+function Read-AuditQueryRules {
+    param([Parameter(Mandatory)]$Connection)
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    $query = @"
+SELECT
+    CollectionID,
+    RuleName,
+    QueryExpression
+FROM v_CollectionRuleQuery
+WHERE CollectionID IS NOT NULL
+ORDER BY CollectionID, RuleName
+"@
+    Write-AuditorLog -Stage -Message 'Reading query rules from v_CollectionRuleQuery.'
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $cmd = $null
+    $reader = $null
+    try {
+        $cmd = New-AuditorSqlCommand -Connection $Connection -Query $query -CommandTimeout 600
+        $reader = $cmd.ExecuteReader()
+        while ($reader.Read()) {
+            $id = if ($reader.IsDBNull(0)) { '' } else { ([string]$reader.GetValue(0)).Trim() }
+            if (-not $id) { continue }
+            $rule = if ($reader.IsDBNull(1)) { '' } else { ([string]$reader.GetValue(1)).Trim() }
+            $expr = if ($reader.IsDBNull(2)) { '' } else { ([string]$reader.GetValue(2)).Trim() }
+            $rows.Add([pscustomobject]@{
+                    CollectionID = $id
+                    RuleName = $rule
+                    QueryExpression = $expr
+                })
+        }
+        Write-AuditorLog ('Read {0} query rules in {1:N1} s.' -f $rows.Count, $watch.Elapsed.TotalSeconds)
+        return [pscustomobject]@{ Rows = $rows.ToArray(); Available = $true }
+    }
+    catch {
+        Write-AuditorLog ('WARNING: Could not read v_CollectionRuleQuery ({0}). Query rules will be empty.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
+        return [pscustomobject]@{ Rows = @(); Available = $false }
+    }
+    finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+        if ($null -ne $cmd) { $cmd.Dispose() }
+    }
+}
+
+function Read-AuditFolderPaths {
+    param([Parameter(Mandatory)]$Connection)
+    $map = @{}
+    $query = @"
+WITH FolderTree AS (
+    SELECT
+        ContainerNodeID,
+        ParentContainerNodeID,
+        ObjectType,
+        CAST(Name AS nvarchar(1000)) AS FolderPath
+    FROM vSMS_Folders
+    WHERE ParentContainerNodeID = 0
+      AND ObjectType IN (5000, 5001)
+    UNION ALL
+    SELECT
+        f.ContainerNodeID,
+        f.ParentContainerNodeID,
+        f.ObjectType,
+        CAST(ft.FolderPath + N'\' + f.Name AS nvarchar(1000)) AS FolderPath
+    FROM vSMS_Folders f
+    INNER JOIN FolderTree ft
+        ON f.ParentContainerNodeID = ft.ContainerNodeID
+       AND f.ObjectType = ft.ObjectType
+)
+SELECT
+    fm.InstanceKey AS CollectionID,
+    ft.FolderPath
+FROM vFolderMembers fm
+INNER JOIN FolderTree ft
+    ON fm.ContainerNodeID = ft.ContainerNodeID
+   AND fm.ObjectType = ft.ObjectType
+WHERE fm.ObjectType IN (5000, 5001)
+"@
+    Write-AuditorLog -Stage -Message 'Reading collection folder paths from vSMS_Folders and vFolderMembers.'
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $cmd = $null
+    $reader = $null
+    try {
+        $cmd = New-AuditorSqlCommand -Connection $Connection -Query $query -CommandTimeout 600
+        $reader = $cmd.ExecuteReader()
+        while ($reader.Read()) {
+            $id = if ($reader.IsDBNull(0)) { '' } else { ([string]$reader.GetValue(0)).Trim() }
+            $folder = if ($reader.IsDBNull(1)) { '' } else { Format-CollectionFolderPath -Path ([string]$reader.GetValue(1)) }
+            if ($id -and $folder) {
+                $map[$id] = $folder
+            }
+        }
+        Write-AuditorLog ('Read {0} folder assignments in {1:N1} s.' -f $map.Count, $watch.Elapsed.TotalSeconds)
+        return [pscustomobject]@{ Map = $map; Available = $true }
+    }
+    catch {
+        Write-AuditorLog ('WARNING: Could not read folder views vSMS_Folders/vFolderMembers ({0}). Folder paths will be blank.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
+        return [pscustomobject]@{ Map = @{}; Available = $false }
+    }
+    finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+        if ($null -ne $cmd) { $cmd.Dispose() }
+    }
+}
+
+function New-CollectionAuditData {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Collections,
+        [AllowEmptyCollection()][object[]]$Dependencies = @(),
+        [bool]$DependenciesAvailable = $true,
+        [AllowEmptyCollection()][object[]]$Deployments = @(),
+        [AllowEmptyCollection()][object[]]$AdminAssignments = @(),
+        [AllowEmptyCollection()][object[]]$QueryRules = @(),
+        [hashtable]$FolderMap = @{}
+    )
+    $byId = @{}
+    foreach ($c in $Collections) {
+        $byId[[string]$c.CollectionID] = $c
+    }
+
+    # If vSMS_CollectionDependencies was unavailable, derive Limiting relationships from LimitToCollectionID.
+    $effectiveDeps = New-Object 'System.Collections.Generic.List[object]'
+    if ($DependenciesAvailable) {
+        foreach ($d in $Dependencies) { $effectiveDeps.Add($d) }
+    }
+    else {
+        foreach ($c in $Collections) {
+            $limitId = [string]$c.LimitToCollectionID
+            if (-not [string]::IsNullOrWhiteSpace($limitId) -and $limitId -ne [string]$c.CollectionID) {
+                $effectiveDeps.Add([pscustomobject]@{
+                        SourceCollectionID = $limitId
+                        DependentCollectionID = [string]$c.CollectionID
+                        RelationshipType = 1
+                    })
+            }
+        }
+    }
+
+    # Index dependents by SourceCollectionID (who depends on this collection).
+    $dependentsBySource = @{}
+    foreach ($d in $effectiveDeps) {
+        $src = [string]$d.SourceCollectionID
+        $dep = [string]$d.DependentCollectionID
+        if (-not $src -or -not $dep -or $src -eq $dep) { continue }
+        if (-not $dependentsBySource.ContainsKey($src)) {
+            $dependentsBySource[$src] = New-Object 'System.Collections.Generic.List[object]'
+        }
+        $depName = if ($byId.ContainsKey($dep)) { [string]$byId[$dep].Name } else { $dep }
+        $dependentsBySource[$src].Add([pscustomobject]@{
+                SourceCollectionID = $src
+                DependentCollectionID = $dep
+                DependentCollectionName = $depName
+                RelationshipType = [int]$d.RelationshipType
+                RelationshipTypeText = ConvertTo-RelationshipTypeText -RelationshipType ([int]$d.RelationshipType)
+            })
+    }
+
+    $deploymentsByColl = @{}
+    foreach ($dp in $Deployments) {
+        $id = [string]$dp.CollectionID
+        if (-not $deploymentsByColl.ContainsKey($id)) {
+            $deploymentsByColl[$id] = New-Object 'System.Collections.Generic.List[object]'
+        }
+        $deploymentsByColl[$id].Add($dp)
+    }
+
+    $adminsByColl = @{}
+    $uniqueAdminCountByColl = @{}
+    foreach ($a in $AdminAssignments) {
+        $id = [string]$a.CollectionID
+        if (-not $adminsByColl.ContainsKey($id)) {
+            $adminsByColl[$id] = New-Object 'System.Collections.Generic.List[object]'
+            $uniqueAdminCountByColl[$id] = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+        }
+        $adminsByColl[$id].Add($a)
+        $key = if (-not [string]::IsNullOrWhiteSpace([string]$a.LogonName)) { [string]$a.LogonName } else { 'ID:' + [string]$a.AdminID }
+        [void]$uniqueAdminCountByColl[$id].Add($key)
+    }
+
+    $queriesByColl = @{}
+    foreach ($q in $QueryRules) {
+        $id = [string]$q.CollectionID
+        if (-not $queriesByColl.ContainsKey($id)) {
+            $queriesByColl[$id] = New-Object 'System.Collections.Generic.List[object]'
+        }
+        $queriesByColl[$id].Add($q)
+    }
+
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    $incrementalTotal = 0
+    $orphanedTotal = 0
+
+    foreach ($c in $Collections) {
+        $id = [string]$c.CollectionID
+        $isBuiltIn = $id.StartsWith('SMS', [System.StringComparison]::OrdinalIgnoreCase)
+        $isEmpty = ([int]$c.MemberCount -eq 0)
+        $isIncremental = ([int]$c.RefreshTypeCode -in @(4, 6))
+        if ($isIncremental) { $incrementalTotal++ }
+
+        $depList = if ($dependentsBySource.ContainsKey($id)) { @($dependentsBySource[$id].ToArray()) } else { @() }
+        $deployCount = if ($deploymentsByColl.ContainsKey($id)) { $deploymentsByColl[$id].Count } else { 0 }
+        $adminCount = if ($uniqueAdminCountByColl.ContainsKey($id)) { $uniqueAdminCountByColl[$id].Count } else { 0 }
+
+        # Count distinct dependent collections (a collection could both limit to and include another).
+        $distinctDeps = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($dl in $depList) { [void]$distinctDeps.Add([string]$dl.DependentCollectionID) }
+        $depCount = $distinctDeps.Count
+
+        $noDeployments = ($deployCount -eq 0)
+        $noDependents = ($depCount -eq 0)
+        $noAdminRefs = ($adminCount -eq 0)
+        $looksOrphaned = (-not $isBuiltIn -and $isEmpty -and $noDeployments -and $noDependents)
+        if ($looksOrphaned) { $orphanedTotal++ }
+
+        $flags = New-Object 'System.Collections.Generic.List[string]'
+        if ($isBuiltIn) { $flags.Add('Built-in') }
+        if ($looksOrphaned) { $flags.Add('Orphaned') }
+        if ($isEmpty) { $flags.Add('Empty') }
+        if ($isIncremental) { $flags.Add('Incremental') }
+        if ($noDeployments) { $flags.Add('NoDeploys') }
+        if ($noDependents) { $flags.Add('NoDeps') }
+        if ($noAdminRefs) { $flags.Add('NoAdmins') }
+
+        $lastActivity = Format-AuditTimestamp -Value $c.LastRefreshTime
+        if (-not $lastActivity) {
+            $lastActivity = Format-AuditTimestamp -Value $c.LastMemberChangeTime
+        }
+        $limitText = if (-not [string]::IsNullOrWhiteSpace([string]$c.LimitToCollectionName)) {
+            [string]$c.LimitToCollectionName
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace([string]$c.LimitToCollectionID)) {
+            [string]$c.LimitToCollectionID
+        }
+        else { '' }
+
+        $folder = if ($FolderMap.ContainsKey($id)) { Format-CollectionFolderPath -Path ([string]$FolderMap[$id]) } else { '' }
+
+        $rows.Add([pscustomobject]@{
+                Selected = $false
+                CollectionID = $id
+                Name = [string]$c.Name
+                CollectionType = ConvertTo-CollectionTypeText -CollectionType ([int]$c.CollectionTypeCode)
+                CollectionTypeCode = [int]$c.CollectionTypeCode
+                FolderPath = $folder
+                MemberCount = [int]$c.MemberCount
+                RefreshTypeCode = [int]$c.RefreshTypeCode
+                RefreshTypeText = ConvertTo-RefreshTypeText -RefreshType ([int]$c.RefreshTypeCode)
+                LastActivityTime = $lastActivity
+                LimitToCollectionID = [string]$c.LimitToCollectionID
+                LimitToCollectionName = [string]$c.LimitToCollectionName
+                LimitingCollection = $limitText
+                DeploymentCount = $deployCount
+                AdminUserCount = $adminCount
+                DependentCount = $depCount
+                IsBuiltIn = $isBuiltIn
+                IsEmpty = $isEmpty
+                IsIncremental = $isIncremental
+                NoDeployments = $noDeployments
+                NoDependents = $noDependents
+                NoAdminRefs = $noAdminRefs
+                LooksOrphaned = $looksOrphaned
+                FlagsText = ($flags -join ', ')
+            })
+    }
+
+    $depsMap = @{}
+    foreach ($k in $dependentsBySource.Keys) { $depsMap[$k] = $dependentsBySource[$k].ToArray() }
+    $deploysMap = @{}
+    foreach ($k in $deploymentsByColl.Keys) { $deploysMap[$k] = $deploymentsByColl[$k].ToArray() }
+    $adminsMap = @{}
+    foreach ($k in $adminsByColl.Keys) { $adminsMap[$k] = $adminsByColl[$k].ToArray() }
+    $queriesMap = @{}
+    foreach ($k in $queriesByColl.Keys) { $queriesMap[$k] = $queriesByColl[$k].ToArray() }
+
+    return [pscustomobject]@{
+        Rows = $rows.ToArray()
+        DependentsBySource = $depsMap
+        DeploymentsByCollection = $deploysMap
+        AdminsByCollection = $adminsMap
+        QueriesByCollection = $queriesMap
+        EffectiveDependencies = $effectiveDeps.ToArray()
+        IncrementalCount = $incrementalTotal
+        OrphanedCount = $orphanedTotal
+    }
+}
+
+function Read-FullCollectionAudit {
+    param(
+        [Parameter(Mandatory)][string]$SqlServer,
+        [Parameter(Mandatory)][string]$DatabaseName
+    )
+    $conn = Open-AuditorSqlConnection -SqlServer $SqlServer -DatabaseName $DatabaseName
+    try {
+        $collections = @(Read-AuditCollections -Connection $conn)
+        $deps = Read-AuditDependencies -Connection $conn
+        $deploys = Read-AuditDeployments -Connection $conn
+        $admins = Read-AuditAdminAssignments -Connection $conn
+        $queries = Read-AuditQueryRules -Connection $conn
+        $folders = Read-AuditFolderPaths -Connection $conn
+    }
+    finally {
+        $conn.Dispose()
+    }
+
+    Write-AuditorLog -Stage -Message 'Building audit flags and dependency index.'
+    $auditParams = @{
+        Collections = $collections
+        Dependencies = $deps.Rows
+        DependenciesAvailable = ([bool]$deps.Available)
+        Deployments = $deploys.Rows
+        AdminAssignments = $admins.Rows
+        QueryRules = $queries.Rows
+        FolderMap = $folders.Map
+    }
+    $audit = New-CollectionAuditData @auditParams
+
+    $audit | Add-Member -NotePropertyName DependenciesSource -NotePropertyValue ([string]$deps.Source) -Force
+    $audit | Add-Member -NotePropertyName AdminsSource -NotePropertyValue ([string]$admins.Source) -Force
+    $audit | Add-Member -NotePropertyName FoldersAvailable -NotePropertyValue ([bool]$folders.Available) -Force
+    return $audit
+}
+
+function New-CollectionDeletePlan {
+    param(
+        [Parameter(Mandatory)]$AuditData,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$SelectedIds,
+        [switch]$IncludeExternalDependents,
+        [switch]$StripAdminScopes
+    )
+    $rowById = @{}
+    foreach ($row in @($AuditData.Rows)) {
+        $rowById[[string]$row.CollectionID] = $row
+    }
+
+    $selectedSet = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($id in $SelectedIds) {
+        if (-not [string]::IsNullOrWhiteSpace($id) -and $rowById.ContainsKey($id)) {
+            [void]$selectedSet.Add($id)
+        }
+    }
+
+    $targetSet = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($id in $selectedSet) { [void]$targetSet.Add($id) }
+
+    # Optionally pull in non-built-in external dependents transitively.
+    if ($IncludeExternalDependents) {
+        $queue = New-Object 'System.Collections.Generic.Queue[string]'
+        foreach ($id in $selectedSet) { $queue.Enqueue($id) }
+        while ($queue.Count -gt 0) {
+            $current = $queue.Dequeue()
+            if (-not $AuditData.DependentsBySource.ContainsKey($current)) { continue }
+            foreach ($dep in @($AuditData.DependentsBySource[$current])) {
+                $depId = [string]$dep.DependentCollectionID
+                if ($depId.StartsWith('SMS', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                if ($rowById.ContainsKey($depId) -and $targetSet.Add($depId)) {
+                    $queue.Enqueue($depId)
+                }
+            }
+        }
+    }
+
+    # First pass: evaluate direct blockers (built-in or external dependents).
+    $blockersById = @{}
+    foreach ($id in $targetSet) {
+        $blockers = New-Object 'System.Collections.Generic.List[string]'
+        $row = $rowById[$id]
+        if ($row.IsBuiltIn) {
+            $blockers.Add('Built-in collection (SMS*) cannot be deleted')
+        }
+        if ($AuditData.DependentsBySource.ContainsKey($id)) {
+            foreach ($dep in @($AuditData.DependentsBySource[$id])) {
+                $depId = [string]$dep.DependentCollectionID
+                if (-not $targetSet.Contains($depId)) {
+                    $blockers.Add(('External dependent: {0} ({1}) [{2}]' -f $dep.DependentCollectionName, $depId, $dep.RelationshipTypeText))
+                }
+            }
+        }
+        $blockersById[$id] = $blockers
+    }
+
+    # Propagate blocks: if collection B depends on A and B is blocked, A cannot be deleted either.
+    $changed = $true
+    while ($changed) {
+        $changed = $false
+        foreach ($id in $targetSet) {
+            if ($blockersById[$id].Count -gt 0) { continue }
+            if (-not $AuditData.DependentsBySource.ContainsKey($id)) { continue }
+            foreach ($dep in @($AuditData.DependentsBySource[$id])) {
+                $depId = [string]$dep.DependentCollectionID
+                if ($targetSet.Contains($depId) -and $blockersById[$depId].Count -gt 0) {
+                    $blockersById[$id].Add(('Blocked dependent: {0} ({1}) [{2}]' -f $dep.DependentCollectionName, $depId, $dep.RelationshipTypeText))
+                    $changed = $true
+                }
+            }
+        }
+    }
+
+    # Order deletable collections so dependents are deleted BEFORE the collections they depend on.
+    $deletable = New-Object 'System.Collections.Generic.List[string]'
+    $blocked = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($id in ($targetSet | Sort-Object)) {
+        if ($blockersById[$id].Count -eq 0) { $deletable.Add($id) }
+        else { $blocked.Add($id) }
+    }
+
+    $deletableSet = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($id in $deletable) { [void]$deletableSet.Add($id) }
+
+    # Edge: dependent -> source (dependent must come first).
+    # In-degree of node X = number of deletable dependents that must be deleted before X.
+    $inDegree = @{}
+    $sourcesOf = @{}
+    foreach ($id in $deletable) {
+        $inDegree[$id] = 0
+        $sourcesOf[$id] = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+    }
+    foreach ($src in $deletable) {
+        if (-not $AuditData.DependentsBySource.ContainsKey($src)) { continue }
+        $seenDeps = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($dep in @($AuditData.DependentsBySource[$src])) {
+            $depId = [string]$dep.DependentCollectionID
+            if ($deletableSet.Contains($depId) -and $depId -ne $src -and $seenDeps.Add($depId)) {
+                $inDegree[$src] = [int]$inDegree[$src] + 1
+                [void]$sourcesOf[$depId].Add($src)
+            }
+        }
+    }
+
+    $orderedDeletable = New-Object 'System.Collections.Generic.List[string]'
+    $ready = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($id in $deletable) {
+        if ($inDegree[$id] -eq 0) { $ready.Add($id) }
+    }
+    while ($ready.Count -gt 0) {
+        $ready.Sort()
+        $next = $ready[0]
+        $ready.RemoveAt(0)
+        $orderedDeletable.Add($next)
+        foreach ($src in $sourcesOf[$next]) {
+            $inDegree[$src] = [int]$inDegree[$src] - 1
+            if ($inDegree[$src] -eq 0) { $ready.Add($src) }
+        }
+    }
+    # If any cyclic dependencies exist, append remaining deletable IDs so retry rounds can handle/report them.
+    foreach ($id in $deletable) {
+        if (-not $orderedDeletable.Contains($id)) { $orderedDeletable.Add($id) }
+    }
+
+    $plan = New-Object 'System.Collections.Generic.List[object]'
+    $order = 0
+    $allOrdered = @($orderedDeletable) + @($blocked)
+
+    foreach ($id in $allOrdered) {
+        $row = $rowById[$id]
+        $canDelete = ($blockersById[$id].Count -eq 0)
+        if ($canDelete) { $order++ }
+
+        # Deduplicate admin users per collection for removal.
+        $uniqueAdmins = New-Object 'System.Collections.Generic.List[object]'
+        $seenAdmins = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+        if ($AuditData.AdminsByCollection.ContainsKey($id)) {
+            foreach ($a in @($AuditData.AdminsByCollection[$id])) {
+                $key = if (-not [string]::IsNullOrWhiteSpace([string]$a.LogonName)) { [string]$a.LogonName } else { 'ID:' + [string]$a.AdminID }
+                if ($seenAdmins.Add($key)) {
+                    $uniqueAdmins.Add([pscustomobject]@{ AdminID = [int]$a.AdminID; LogonName = [string]$a.LogonName })
+                }
+            }
+        }
+        $adminNames = @($uniqueAdmins | ForEach-Object { if ($_.LogonName) { $_.LogonName } else { 'AdminID ' + $_.AdminID } })
+        $adminSummary = if ($uniqueAdmins.Count -eq 0) { 'None' }
+        elseif ($StripAdminScopes) { ('{0}: {1}' -f $uniqueAdmins.Count, ($adminNames -join ', ')) }
+        else { ('{0} (not stripping): {1}' -f $uniqueAdmins.Count, ($adminNames -join ', ')) }
+
+        $deploys = @(if ($AuditData.DeploymentsByCollection.ContainsKey($id)) { $AuditData.DeploymentsByCollection[$id] })
+        $deployNames = @($deploys | ForEach-Object { [string]$_.SoftwareName } | Select-Object -Unique)
+        $deploySummary = if ($deploys.Count -eq 0) { 'None' } else { ('{0}: {1}' -f $deploys.Count, ($deployNames -join ', ')) }
+
+        $sourceLabel = if ($selectedSet.Contains($id)) { 'Selected' } else { 'Auto-added dependent' }
+        $plan.Add([pscustomobject]@{
+                Order = if ($canDelete) { $order } else { 0 }
+                CollectionID = $id
+                Name = [string]$row.Name
+                CollectionType = [string]$row.CollectionType
+                Source = $sourceLabel
+                CanDelete = $canDelete
+                AdminUsers = $uniqueAdmins.ToArray()
+                AdminCount = $uniqueAdmins.Count
+                AdminSummary = $adminSummary
+                Deployments = $deploys
+                DeploymentCount = $deploys.Count
+                DeploymentSummary = $deploySummary
+                Blockers = $blockersById[$id].ToArray()
+                BlockersText = ($blockersById[$id] -join '; ')
+                Status = if ($canDelete) { 'Ready' } else { 'Blocked' }
+            })
+    }
+
+    return $plan.ToArray()
+}
+
+function Invoke-CollectionDeletePlan {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Plan,
+        [switch]$StripAdminScopes,
+        [switch]$DryRun,
+        [int]$MaxRounds = 3
+    )
+    if ($MaxRounds -lt 1) { $MaxRounds = 1 }
+
+    $deleted = 0
+    $dryRunCount = 0
+    $blocked = 0
+    $failed = 0
+    $adminsStripped = 0
+    $adminStripFailed = 0
+    $deploymentsRemoved = 0
+    $roundsUsed = 0
+
+    $pending = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($item in $Plan) {
+        if (-not $item.CanDelete) {
+            $blocked++
+            $item.Status = 'Blocked'
+            Write-AuditorLog ('SKIP {0} ({1}): {2}' -f $item.Name, $item.CollectionID, $item.BlockersText)
+        }
+        else {
+            $pending.Add($item)
+        }
+    }
+
+    if ($DryRun) {
+        foreach ($item in $pending) {
+            $dryRunCount++
+            $item.Status = 'DryRun'
+            if ($StripAdminScopes -and $item.AdminCount -gt 0) {
+                Write-AuditorLog ('DRY RUN: Would strip {0} admin scope assignment(s) from {1} ({2}): {3}' -f $item.AdminCount, $item.Name, $item.CollectionID, $item.AdminSummary)
+            }
+            if ($item.DeploymentCount -gt 0) {
+                Write-AuditorLog ('DRY RUN: Deleting {0} ({1}) would also remove {2} deployment(s): {3}' -f $item.Name, $item.CollectionID, $item.DeploymentCount, $item.DeploymentSummary)
+            }
+            Write-AuditorLog ('DRY RUN: Would delete collection {0} ({1}).' -f $item.Name, $item.CollectionID)
+        }
+        Write-AuditorLog ('Dry run complete: {0} would be deleted, {1} blocked/skipped.' -f $dryRunCount, $blocked)
+        return [pscustomobject]@{
+            Deleted = 0
+            DryRun = $dryRunCount
+            Blocked = $blocked
+            Failed = 0
+            AdminsStripped = 0
+            AdminStripFailed = 0
+            DeploymentsRemoved = 0
+            Rounds = 0
+            Plan = $Plan
+        }
+    }
+
+    $strippedPairs = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+
+    for ($round = 1; $round -le $MaxRounds -and $pending.Count -gt 0; $round++) {
+        $roundsUsed = $round
+        Write-AuditorLog -Stage -Message ('Delete round {0} of {1}: {2} collection(s) remaining.' -f $round, $MaxRounds, $pending.Count)
+        $nextPending = New-Object 'System.Collections.Generic.List[object]'
+        $progressInRound = 0
+
+        foreach ($item in $pending) {
+            $id = [string]$item.CollectionID
+            if ($StripAdminScopes -and $item.AdminCount -gt 0) {
+                foreach ($admin in @($item.AdminUsers)) {
+                    $adminLabel = if (-not [string]::IsNullOrWhiteSpace([string]$admin.LogonName)) { [string]$admin.LogonName } else { 'AdminID ' + [string]$admin.AdminID }
+                    $pairKey = $id + '|' + $adminLabel
+                    if ($strippedPairs.Contains($pairKey)) { continue }
+                    try {
+                        Write-AuditorLog -Stage -Message ('Removing collection {0} from admin {1}.' -f $id, $adminLabel)
+                        if (-not [string]::IsNullOrWhiteSpace([string]$admin.LogonName)) {
+                            Remove-CMCollectionFromAdministrativeUser -CollectionId $id -UserName ([string]$admin.LogonName) -Force -ErrorAction Stop
+                        }
+                        else {
+                            Remove-CMCollectionFromAdministrativeUser -CollectionId $id -UserId ([int]$admin.AdminID) -Force -ErrorAction Stop
+                        }
+                        [void]$strippedPairs.Add($pairKey)
+                        $adminsStripped++
+                        Write-AuditorLog ('Stripped admin {0} from {1} ({2}).' -f $adminLabel, $item.Name, $id)
+                    }
+                    catch {
+                        $adminStripFailed++
+                        Write-AuditorLog ('WARNING: Failed to strip admin {0} from {1} ({2}): {3}' -f $adminLabel, $item.Name, $id, (Get-AuditorExceptionMessage -Exception $_.Exception))
+                    }
+                }
+            }
+
+            if ($item.DeploymentCount -gt 0) {
+                Write-AuditorLog ('Deleting {0} ({1}) will remove {2} targeted deployment(s): {3}' -f $item.Name, $id, $item.DeploymentCount, $item.DeploymentSummary)
+            }
+
+            try {
+                Write-AuditorLog -Stage -Message ('Deleting collection {0} ({1}).' -f $item.Name, $id)
+                Remove-CMCollection -Id $id -Force -ErrorAction Stop
+                $item.Status = 'Deleted'
+                $deleted++
+                $deploymentsRemoved += [int]$item.DeploymentCount
+                $progressInRound++
+                Write-AuditorLog ('Deleted {0} ({1}).' -f $item.Name, $id)
+            }
+            catch {
+                $err = Get-AuditorExceptionMessage -Exception $_.Exception
+                $item.Status = ('Failed (round {0}): {1}' -f $round, $err)
+                Write-AuditorLog ('ERROR deleting {0} ({1}) in round {2}: {3}' -f $item.Name, $id, $round, $err)
+                $nextPending.Add($item)
+            }
+        }
+
+        $pending = $nextPending
+        if ($pending.Count -gt 0 -and $progressInRound -eq 0) {
+            Write-AuditorLog ('Stopping retry rounds after round {0} because no remaining collections could be deleted.' -f $round)
+            break
+        }
+    }
+
+    $failed = $pending.Count
+    Write-AuditorLog ('Delete summary: Deleted={0}, AdminsStripped={1}, AdminStripFailed={2}, DeploymentsRemoved={3}, Blocked={4}, Failed={5}, Rounds={6}.' -f $deleted, $adminsStripped, $adminStripFailed, $deploymentsRemoved, $blocked, $failed, $roundsUsed)
+
+    return [pscustomobject]@{
+        Deleted = $deleted
+        DryRun = 0
+        Blocked = $blocked
+        Failed = $failed
+        AdminsStripped = $adminsStripped
+        AdminStripFailed = $adminStripFailed
+        DeploymentsRemoved = $deploymentsRemoved
+        Rounds = $roundsUsed
+        Plan = $Plan
+    }
+}
+
+function Export-AuditCsv {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rows,
+        [Parameter(Mandatory)][string]$Path
+    )
+    $exportRows = @($Rows | ForEach-Object {
+            [pscustomobject]@{
+                CollectionID = $_.CollectionID
+                Name = $_.Name
+                Type = $_.CollectionType
+                FolderPath = $_.FolderPath
+                MemberCount = $_.MemberCount
+                RefreshType = $_.RefreshTypeText
+                LastActivityTime = $_.LastActivityTime
+                LimitingCollection = $_.LimitingCollection
+                LimitingCollectionID = $_.LimitToCollectionID
+                DeploymentCount = $_.DeploymentCount
+                AdminUserCount = $_.AdminUserCount
+                DependentCount = $_.DependentCount
+                IsBuiltIn = $_.IsBuiltIn
+                IsEmpty = $_.IsEmpty
+                IsIncremental = $_.IsIncremental
+                NoDeployments = $_.NoDeployments
+                NoDependents = $_.NoDependents
+                NoAdminRefs = $_.NoAdminRefs
+                LooksOrphaned = $_.LooksOrphaned
+                Flags = $_.FlagsText
+            }
+        })
+    $fsPath = 'Microsoft.PowerShell.Core\FileSystem::' + $Path
+    $exportRows | Export-Csv -LiteralPath $fsPath -NoTypeInformation -Encoding UTF8
+}
+
+function Export-DeletePlanCsv {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Plan,
+        [Parameter(Mandatory)][string]$Path
+    )
+    $exportRows = @($Plan | ForEach-Object {
+            [pscustomobject]@{
+                Order = $_.Order
+                CollectionID = $_.CollectionID
+                Name = $_.Name
+                Type = $_.CollectionType
+                Source = $_.Source
+                CanDelete = $_.CanDelete
+                AdminCount = $_.AdminCount
+                Admins = $_.AdminSummary
+                DeploymentCount = $_.DeploymentCount
+                DeploymentsRemoved = $_.DeploymentSummary
+                Blockers = $_.BlockersText
+                Status = $_.Status
+            }
+        })
+    $fsPath = 'Microsoft.PowerShell.Core\FileSystem::' + $Path
+    $exportRows | Export-Csv -LiteralPath $fsPath -NoTypeInformation -Encoding UTF8
+}
+
+function Import-CmModule {
+    if (Get-Module -Name ConfigurationManager) {
+        Write-AuditorLog 'Configuration Manager module is already loaded.'
+        return
+    }
+    if (-not $env:SMS_ADMIN_UI_PATH) {
+        throw 'SMS_ADMIN_UI_PATH is not set. Run from a system with the ConfigMgr console installed.'
+    }
+    $psd1Path = (Split-Path $env:SMS_ADMIN_UI_PATH -Parent).TrimEnd('\') + '\ConfigurationManager.psd1'
+    Write-AuditorLog -Stage -Message ('Importing Configuration Manager module from {0}.' -f $psd1Path)
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    Import-Module $psd1Path -ErrorAction Stop
+    Write-AuditorLog ('Configuration Manager module imported in {0:N1} s.' -f $watch.Elapsed.TotalSeconds)
+}
+
+function Get-CmSiteDrives {
+    return @(Get-PSDrive -PSProvider CMSite -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
+}
+
+function Write-ProviderDiscovery {
+    param(
+        [Parameter(Mandatory)][string]$Message,
+        [switch]$Stage
+    )
+    $context = Get-Variable -Name auditorContext -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $context) {
+        Write-Verbose $Message
+        return
+    }
+    Write-AuditorLog -Message $Message -Stage:$Stage
+}
+
+function Get-DiscoveryDrive {
+    $location = Get-Location
+    if ($location -and $location.PSObject.Properties['Drive'] -and $location.Drive) {
+        $drive = $location.Drive
+        if ($drive.PSObject.Properties['Provider'] -and $drive.Provider -and [string]$drive.Provider.Name -eq 'CMSite' -and [string]$drive.Name -match '^[A-Za-z0-9]{3}$') {
+            return $drive
+        }
+    }
+    $drives = @(Get-CmSiteDrives | Where-Object { [string]$_.Name -match '^[A-Za-z0-9]{3}$' })
+    if ($drives.Count -eq 1) { return $drives[0] }
+    return $null
+}
+
+function Get-DiscoveryProperty {
+    param($Object, [string]$Name)
+    if ($null -eq $Object) { return '' }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property -or $null -eq $property.Value) { return '' }
+    return ([string]$property.Value).Trim()
+}
+
+function Get-DriveRoot {
+    param($Drive)
+    return (Get-DiscoveryProperty -Object $Drive -Name 'Root').TrimEnd('\')
+}
+
+function Get-RegistryDiscoveryValue {
+    param([Parameter(Mandatory)][string]$Path)
+    try {
+        return (Get-ItemProperty -LiteralPath $Path -ErrorAction Stop)
+    }
+    catch {
+        Write-Verbose ("Registry key was not read: {0}: {1}" -f $Path, $_.Exception.Message)
+        return $null
+    }
+}
+
+function Get-SavedConsoleConnection {
+    $mruPaths = @(
+        'Registry::HKEY_CURRENT_USER\Software\Microsoft\ConfigMgr10\AdminUI\MRU',
+        'Registry::HKEY_CURRENT_USER\Software\Microsoft\ConfigMgr10\Admin UI\MRU'
+    )
+    foreach ($mru in $mruPaths) {
+        $keys = @()
+        try {
+            $keys = @(Get-ChildItem -LiteralPath $mru -ErrorAction Stop)
+        }
+        catch {
+            Write-Verbose ("Registry key was not read: {0}: {1}" -f $mru, $_.Exception.Message)
+        }
+        $ordered = @($keys | Where-Object { $null -ne $_ } | Sort-Object -Property @{
+                Expression = {
+                    $child = Get-DiscoveryProperty -Object $_ -Name 'PSChildName'
+                    if ($child -match '^\d{1,8}$') { [int]$child } else { [int]::MaxValue }
+                }
+            })
+        foreach ($key in $ordered) {
+            $child = Get-DiscoveryProperty -Object $key -Name 'PSChildName'
+            if (-not $child) { continue }
+            $path = $mru + '\' + $child
+            $entry = Get-RegistryDiscoveryValue -Path $path
+            $server = Get-DiscoveryProperty -Object $entry -Name 'ServerName'
+            if ($server) {
+                $site = Get-DiscoveryProperty -Object $entry -Name 'SiteCode'
+                if ($site -notmatch '^[A-Za-z0-9]{3}$') { $site = '' }
+                return [pscustomobject]@{ Provider = $server.TrimEnd('\'); SiteCode = $site.ToUpperInvariant(); Source = $path }
+            }
+        }
+    }
+
+    $machinePaths = @(
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\ConfigMgr10\AdminUI\Connection',
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\ConfigMgr10\AdminUI\Connection'
+    )
+    foreach ($path in $machinePaths) {
+        $entry = Get-RegistryDiscoveryValue -Path $path
+        $server = Get-DiscoveryProperty -Object $entry -Name 'Server'
+        if ($server) {
+            return [pscustomobject]@{ Provider = $server.TrimEnd('\'); SiteCode = ''; Source = $path }
+        }
+    }
+    return $null
+}
+
+function Import-DiscoveryCmModule {
+    if (Get-Module -Name ConfigurationManager) { return }
+    if (Get-Command -Name Import-CmModule -ErrorAction SilentlyContinue) {
+        Import-CmModule
+    }
+}
+
+function Get-DiscoveredProvider {
+    param(
+        [AllowEmptyString()][string]$ProviderMachineName,
+        [AllowEmptyString()][string]$SqlServer,
+        [AllowEmptyString()][string]$SessionProvider,
+        [switch]$SkipModuleImport
+    )
+    if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) { return $ProviderMachineName.Trim() }
+    foreach ($name in @('APP_PACKAGER_CM_PROVIDER', 'SUITE_CM_PROVIDER')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+            Write-ProviderDiscovery ('SMS Provider from {0}: {1}' -f $name, $value.Trim())
+            return $value.Trim()
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($SessionProvider)) {
+        Write-ProviderDiscovery ('SMS Provider from the main session site drive: {0}' -f $SessionProvider.Trim())
+        return $SessionProvider.Trim()
+    }
+
+    $root = Get-DriveRoot -Drive (Get-DiscoveryDrive)
+    if ($root) {
+        Write-ProviderDiscovery ('SMS Provider from the ConfigMgr site drive: {0}' -f $root)
+        return $root
+    }
+
+    if (-not $SkipModuleImport) {
+        try {
+            Import-DiscoveryCmModule
+        }
+        catch {
+            Write-ProviderDiscovery ('Configuration Manager module was not loaded during provider discovery: {0}' -f $_.Exception.Message)
+        }
+    }
+    $root = Get-DriveRoot -Drive (Get-DiscoveryDrive)
+    if ($root) {
+        Write-ProviderDiscovery ('SMS Provider from the ConfigMgr site drive: {0}' -f $root)
+        return $root
+    }
+
+    $saved = Get-SavedConsoleConnection
+    if ($null -ne $saved -and $saved.Provider) {
+        Write-ProviderDiscovery ('SMS Provider from the saved ConfigMgr console connection ({0}): {1}' -f $saved.Source, $saved.Provider)
+        return [string]$saved.Provider
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($SqlServer)) {
+        Write-ProviderDiscovery ('No SMS Provider was found. Using the SQL Server you entered: {0}' -f $SqlServer.Trim())
+        return $SqlServer.Trim()
+    }
+    Write-ProviderDiscovery 'No SMS Provider was found. Type the SMS Provider server name in the Provider field. WMI discovery will be skipped until a provider is available.'
+    return ''
+}
+
+function Get-DiscoveredSiteCode {
+    param(
+        [AllowEmptyString()][string]$SiteCode,
+        [AllowEmptyString()][string]$ProviderMachineName
+    )
+    if (-not [string]::IsNullOrWhiteSpace($SiteCode)) { return $SiteCode.Trim().ToUpperInvariant() }
+
+    $location = Get-Location
+    if ($location.Drive -and $location.Drive.Provider -and $location.Drive.Provider.Name -eq 'CMSite' -and $location.Drive.Name -match '^[A-Za-z0-9]{3}$') {
+        return $location.Drive.Name.ToUpperInvariant()
+    }
+    $drives = @(Get-CmSiteDrives | Where-Object { $_.Name -match '^[A-Za-z0-9]{3}$' })
+    if ($drives.Count -eq 1) { return $drives[0].Name.ToUpperInvariant() }
+
+    foreach ($name in @('SUITE_CM_SITECODE', 'APP_PACKAGER_SITE')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if ($value -and $value.Trim() -match '^[A-Za-z0-9]{3}$') { return $value.Trim().ToUpperInvariant() }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ProviderMachineName)) {
+        $saved = Get-SavedConsoleConnection
+        if ($null -ne $saved -and $saved.SiteCode -and $saved.Provider -eq $ProviderMachineName.Trim().TrimEnd('\')) {
+            Write-ProviderDiscovery ('Site code from the saved ConfigMgr console connection: {0}' -f $saved.SiteCode)
+            return [string]$saved.SiteCode
+        }
+        try {
+            $locations = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace 'root\sms' -ClassName 'SMS_ProviderLocation' -OperationTimeoutSec 30 -ErrorAction Stop)
+            $local = @($locations | Where-Object { $_.ProviderForLocalSite -eq $true })
+            if ($local.Count -eq 0) { $local = $locations }
+            $codes = @($local | ForEach-Object { [string]$_.SiteCode } | Where-Object { $_ -match '^[A-Za-z0-9]{3}$' } | Select-Object -Unique)
+            if ($codes.Count -ge 1) { return $codes[0].ToUpperInvariant() }
+        }
+        catch {
+            Write-AuditorDiscoveryFailure ("Site code lookup on {0} failed: {1}" -f $ProviderMachineName, $_.Exception.Message)
+        }
+    }
+    throw 'The site code could not be discovered. Enter the site code or SMS Provider and try again.'
+}
+
+function Get-DiscoveredSqlSettings {
+    param(
+        [AllowEmptyString()][string]$SqlServer,
+        [AllowEmptyString()][string]$DatabaseName,
+        [bool]$DatabaseSpecified,
+        [AllowEmptyString()][string]$SiteCode,
+        [AllowEmptyString()][string]$ProviderMachineName
+    )
+    $sql = $SqlServer
+    $database = $DatabaseName
+
+    $needSql = [string]::IsNullOrWhiteSpace($sql)
+    $needDatabase = -not $DatabaseSpecified -or [string]::IsNullOrWhiteSpace($database)
+    if (-not $needSql -and -not $needDatabase) {
+        return [pscustomobject]@{ SqlServer = $sql.Trim(); DatabaseName = $database.Trim() }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($SiteCode) -and (Get-Command -Name Get-CMSiteRole -ErrorAction SilentlyContinue)) {
+        $previous = Get-Location
+        try {
+            if (Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue) {
+                Set-Location -Path "$($SiteCode):\" -ErrorAction Stop
+                if ($needSql) {
+                    $roles = @(Get-CMSiteRole -RoleName 'SMS SQL Server' -SiteCode $SiteCode -ErrorAction Stop | Where-Object { $null -ne $_ })
+                    foreach ($role in $roles) {
+                        foreach ($property in @('NetworkOSPath', 'ServerName', 'Name')) {
+                            if ($role.PSObject.Properties[$property] -and -not [string]::IsNullOrWhiteSpace([string]$role.$property)) {
+                                $candidate = ([string]$role.$property).Trim().TrimStart('\')
+                                if ($candidate) { $sql = $candidate; $needSql = $false; break }
+                            }
+                        }
+                        if (-not $needSql) { break }
+                    }
+                }
+            }
+        }
+        catch {
+            Write-AuditorDiscoveryFailure ("Get-CMSiteRole did not return the SQL Server: {0}" -f $_.Exception.Message)
+        }
+        finally {
+            Set-Location -LiteralPath $previous.Path -ErrorAction SilentlyContinue
+        }
+    }
+
+    if (($needSql -or $needDatabase) -and -not [string]::IsNullOrWhiteSpace($ProviderMachineName) -and -not [string]::IsNullOrWhiteSpace($SiteCode)) {
+        try {
+            $definitions = @(Get-CimInstance -ComputerName $ProviderMachineName -Namespace ('root\sms\site_' + $SiteCode) -ClassName 'SMS_SCI_SiteDefinition' -OperationTimeoutSec 30 -ErrorAction Stop)
+            foreach ($definition in $definitions) {
+                if ($needSql -and $definition.PSObject.Properties['SQLServerName'] -and -not [string]::IsNullOrWhiteSpace([string]$definition.SQLServerName)) {
+                    $sql = ([string]$definition.SQLServerName).Trim()
+                    $needSql = $false
+                }
+                if ($needDatabase -and $definition.PSObject.Properties['SQLDatabaseName'] -and -not [string]::IsNullOrWhiteSpace([string]$definition.SQLDatabaseName)) {
+                    $database = ([string]$definition.SQLDatabaseName).Trim()
+                    $needDatabase = $false
+                }
+            }
+        }
+        catch {
+            Write-AuditorDiscoveryFailure ("Site definition lookup on {0} failed: {1}" -f $ProviderMachineName, $_.Exception.Message)
+        }
+    }
+
+    if ($needSql -or [string]::IsNullOrWhiteSpace($sql)) {
+        throw 'The SQL Server could not be discovered. Enter the SQL Server or SMS Provider and try again.'
+    }
+    if ([string]::IsNullOrWhiteSpace($database)) {
+        $database = 'CM_' + $SiteCode
+    }
+    return [pscustomobject]@{ SqlServer = $sql.Trim(); DatabaseName = $database.Trim() }
+}
+
+function Connect-CmDrive {
+    param(
+        [Parameter(Mandatory)][string]$SiteCode,
+        [AllowEmptyString()][AllowNull()][string]$Provider
+    )
+    Import-CmModule
+    if (-not (Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue)) {
+        if ([string]::IsNullOrWhiteSpace($Provider)) {
+            $Provider = [string](Get-DiscoveredProvider -ProviderMachineName '' -SqlServer '')
+        }
+        if ([string]::IsNullOrWhiteSpace($Provider)) {
+            throw 'No SMS Provider was found. Type the SMS Provider server name in the Provider field and try again.'
+        }
+        New-PSDrive -Name $SiteCode -PSProvider CMSite -Root $Provider -Scope Global -ErrorAction Stop | Out-Null
+    }
+    $drive = Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction Stop
+    Write-AuditorLog -Stage -Message ('Connecting to ConfigMgr site {0} through {1}.' -f $SiteCode, (Get-DriveRoot -Drive $drive))
+    Set-Location -Path "$($SiteCode):\" -ErrorAction Stop
+    Write-AuditorLog ('Connected to ConfigMgr site {0}.' -f $SiteCode)
+}
+
+function Initialize-AuditorRowTypes {
+    if (-not ('CollectionAuditorRow' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+
+public class CollectionAuditorRow : INotifyPropertyChanged {
+    private bool _selected;
+    public bool Selected {
+        get { return _selected; }
+        set {
+            if (_selected != value) {
+                _selected = value;
+                var h = PropertyChanged;
+                if (h != null) h(this, new PropertyChangedEventArgs("Selected"));
+            }
+        }
+    }
+    public string CollectionID { get; set; }
+    public string Name { get; set; }
+    public string CollectionType { get; set; }
+    public int CollectionTypeCode { get; set; }
+    public string FolderPath { get; set; }
+    public int MemberCount { get; set; }
+    public int RefreshTypeCode { get; set; }
+    public string RefreshTypeText { get; set; }
+    public string LastActivityTime { get; set; }
+    public string LimitToCollectionID { get; set; }
+    public string LimitToCollectionName { get; set; }
+    public string LimitingCollection { get; set; }
+    public int DeploymentCount { get; set; }
+    public int AdminUserCount { get; set; }
+    public int DependentCount { get; set; }
+    public bool IsBuiltIn { get; set; }
+    public bool IsEmpty { get; set; }
+    public bool IsIncremental { get; set; }
+    public bool NoDeployments { get; set; }
+    public bool NoDependents { get; set; }
+    public bool NoAdminRefs { get; set; }
+    public bool LooksOrphaned { get; set; }
+    public string FlagsText { get; set; }
+    public event PropertyChangedEventHandler PropertyChanged;
+}
+
+public class CollectionAuditorPlanRow : INotifyPropertyChanged {
+    private string _status;
+    public int Order { get; set; }
+    public string CollectionID { get; set; }
+    public string Name { get; set; }
+    public string CollectionType { get; set; }
+    public string Source { get; set; }
+    public bool CanDelete { get; set; }
+    public int AdminCount { get; set; }
+    public string AdminSummary { get; set; }
+    public int DeploymentCount { get; set; }
+    public string DeploymentSummary { get; set; }
+    public string BlockersText { get; set; }
+    public string Status {
+        get { return _status; }
+        set {
+            if (_status != value) {
+                _status = value;
+                var h = PropertyChanged;
+                if (h != null) h(this, new PropertyChangedEventArgs("Status"));
+            }
+        }
+    }
+    public object[] AdminUsers { get; set; }
+    public object[] Deployments { get; set; }
+    public string[] Blockers { get; set; }
+    public event PropertyChangedEventHandler PropertyChanged;
+}
+
+public class CollectionAuditorAdminRow {
+    public string CollectionID { get; set; }
+    public int AdminID { get; set; }
+    public string LogonName { get; set; }
+    public string RoleName { get; set; }
+}
+
+public class CollectionAuditorDeploymentRow {
+    public string CollectionID { get; set; }
+    public string SoftwareName { get; set; }
+    public string FeatureTypeText { get; set; }
+    public string IntentText { get; set; }
+    public string DeploymentTime { get; set; }
+    public string DeploymentID { get; set; }
+}
+
+public class CollectionAuditorDependentRow {
+    public string SourceCollectionID { get; set; }
+    public string DependentCollectionID { get; set; }
+    public string DependentCollectionName { get; set; }
+    public int RelationshipType { get; set; }
+    public string RelationshipTypeText { get; set; }
+}
+
+public class CollectionAuditorQueryRow {
+    public string CollectionID { get; set; }
+    public string RuleName { get; set; }
+    public string QueryExpression { get; set; }
+}
+'@
+    }
+}
+
+function ConvertTo-AuditorRowList {
+    param([AllowEmptyCollection()][object[]]$Rows)
+    Initialize-AuditorRowTypes
+    $list = New-Object 'System.Collections.Generic.List[CollectionAuditorRow]'
+    foreach ($r in @($Rows)) {
+        if ($null -eq $r) { continue }
+        $item = New-Object CollectionAuditorRow
+        $item.Selected = [bool]$r.Selected
+        $item.CollectionID = [string]$r.CollectionID
+        $item.Name = [string]$r.Name
+        $item.CollectionType = [string]$r.CollectionType
+        $item.CollectionTypeCode = [int]$r.CollectionTypeCode
+        $item.FolderPath = [string]$r.FolderPath
+        $item.MemberCount = [int]$r.MemberCount
+        $item.RefreshTypeCode = [int]$r.RefreshTypeCode
+        $item.RefreshTypeText = [string]$r.RefreshTypeText
+        $item.LastActivityTime = [string]$r.LastActivityTime
+        $item.LimitToCollectionID = [string]$r.LimitToCollectionID
+        $item.LimitToCollectionName = [string]$r.LimitToCollectionName
+        $item.LimitingCollection = [string]$r.LimitingCollection
+        $item.DeploymentCount = [int]$r.DeploymentCount
+        $item.AdminUserCount = [int]$r.AdminUserCount
+        $item.DependentCount = [int]$r.DependentCount
+        $item.IsBuiltIn = [bool]$r.IsBuiltIn
+        $item.IsEmpty = [bool]$r.IsEmpty
+        $item.IsIncremental = [bool]$r.IsIncremental
+        $item.NoDeployments = [bool]$r.NoDeployments
+        $item.NoDependents = [bool]$r.NoDependents
+        $item.NoAdminRefs = [bool]$r.NoAdminRefs
+        $item.LooksOrphaned = [bool]$r.LooksOrphaned
+        $item.FlagsText = [string]$r.FlagsText
+        $list.Add($item)
+    }
+    return , $list
+}
+
+function ConvertTo-AuditorPlanRowList {
+    param([AllowEmptyCollection()][object[]]$Plan)
+    Initialize-AuditorRowTypes
+    $list = New-Object 'System.Collections.Generic.List[CollectionAuditorPlanRow]'
+    foreach ($p in @($Plan)) {
+        if ($null -eq $p) { continue }
+        $item = New-Object CollectionAuditorPlanRow
+        $item.Order = [int]$p.Order
+        $item.CollectionID = [string]$p.CollectionID
+        $item.Name = [string]$p.Name
+        $item.CollectionType = [string]$p.CollectionType
+        $item.Source = [string]$p.Source
+        $item.CanDelete = [bool]$p.CanDelete
+        $item.AdminCount = [int]$p.AdminCount
+        $item.AdminSummary = [string]$p.AdminSummary
+        $item.DeploymentCount = [int]$p.DeploymentCount
+        $item.DeploymentSummary = [string]$p.DeploymentSummary
+        $item.BlockersText = [string]$p.BlockersText
+        $item.Status = [string]$p.Status
+        $item.AdminUsers = @($p.AdminUsers)
+        $item.Deployments = @($p.Deployments)
+        $item.Blockers = [string[]]@($p.Blockers)
+        $list.Add($item)
+    }
+    return , $list
+}
+
+function Get-AuditorSelectAllState {
+    param([AllowEmptyCollection()][object[]]$VisibleRows)
+    $total = 0
+    $selected = 0
+    foreach ($r in @($VisibleRows)) {
+        if ($null -eq $r -or [bool]$r.IsBuiltIn) { continue }
+        $total++
+        if ([bool]$r.Selected) { $selected++ }
+    }
+    if ($total -eq 0 -or $selected -eq 0) { return $false }
+    if ($selected -eq $total) { return $true }
+    return $null
+}
+
+if ($MyInvocation.InvocationName -eq '.') { return }
+
+$initialDrive = Get-DiscoveryDrive
+$script:initialSessionConnection = @{ SiteCode = ''; Provider = '' }
+if ($InitialSessionSiteCode.Trim() -match '^[A-Za-z0-9]{3}$') {
+    $script:initialSessionConnection = @{ SiteCode = $InitialSessionSiteCode.Trim(); Provider = $InitialSessionProvider.Trim() }
+}
+if ($null -ne $initialDrive) {
+    $script:initialSessionConnection = @{ SiteCode = [string]$initialDrive.Name; Provider = (Get-DriveRoot -Drive $initialDrive) }
+}
+
+if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne [System.Threading.ApartmentState]::STA) {
+    $exe = (Get-Process -Id $PID).Path
+    $relaunchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"{0}"' -f $PSCommandPath))
+    if ($script:initialSessionConnection.SiteCode -match '^[A-Za-z0-9]{3}$' -and $script:initialSessionConnection.Provider -notmatch '"') {
+        $relaunchArgs += @('-InitialSessionSiteCode', [string]$script:initialSessionConnection.SiteCode)
+        if ($script:initialSessionConnection.Provider) {
+            $relaunchArgs += @('-InitialSessionProvider', ('"{0}"' -f $script:initialSessionConnection.Provider))
+        }
+    }
+    Start-Process -FilePath $exe -ArgumentList $relaunchArgs
+    return
+}
+
+Add-Type -AssemblyName 'PresentationFramework', 'PresentationCore', 'WindowsBase', 'System.Xaml'
+
+$xamlPath = $PSScriptRoot.TrimEnd('\') + '\CollectionAuditorWindow.xaml'
+[xml]$xmlWindow = Get-Content -LiteralPath $xamlPath -Raw
+$reader = New-Object -TypeName 'System.Xml.XmlNodeReader' -ArgumentList @($xmlWindow)
+$window = [System.Windows.Markup.XamlReader]::Load($reader)
+
+$ui = @{}
+foreach ($name in @(
+        'BarProgress', 'TxtStatus', 'TxtSiteCode', 'TxtSqlServer', 'TxtDatabase', 'TxtProvider',
+        'BtnLoadAudit', 'BtnCancel', 'TxtNameFilter', 'CmbTypeFilter',
+        'ChkHideBuiltIn', 'ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterNoDeployments',
+        'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned',
+        'BtnClearFilters', 'BtnSelectAll', 'BtnSelectNone', 'ChkSelectAllHeader',
+        'ChkStripAdmins', 'ChkIncludeExternal', 'ChkDryRun', 'BtnPreviewDelete', 'BtnDeleteChecked',
+        'BtnExportAudit', 'BtnExportPlan',
+        'BorderIncrementalBanner', 'TxtAuditSummary', 'TxtIncrementalSummary',
+        'GridAudit', 'TabBottom',
+        'GridDetailAdmins', 'GridDetailDeployments', 'GridDetailDependents', 'GridDetailQueries',
+        'GridPlan', 'TxtLog'
+    )) {
+    $ui[$name] = $window.FindName($name)
+}
+
+$script:auditData = $null
+$script:auditRows = $null
+$script:auditView = $null
+$script:currentPlan = @()
+$script:updatingHeaderCheck = $false
+$script:filterState = @{
+    Text = ''
+    Type = 'All'
+    HideBuiltIn = $true
+    OnlyEmpty = $false
+    OnlyIncremental = $false
+    OnlyNoDeploys = $false
+    OnlyNoDeps = $false
+    OnlyNoAdmins = $false
+    OnlyOrphaned = $false
+}
+$script:work = $null
+$script:cancelledWork = New-Object System.Collections.ArrayList
+$script:logLock = New-Object object
+$script:logPath = $env:TEMP.TrimEnd('\') + '\CollectionAuditorGui.log'
+
+function Write-UiLog {
+    param([AllowEmptyString()][string]$Message)
+    $line = '[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message
+    $ui.TxtLog.AppendText($line + [Environment]::NewLine)
+    $ui.TxtLog.ScrollToEnd()
+    Add-AuditorLogFile -Path $script:logPath -Lock $script:logLock -Line $line
+}
+
+function Set-UiStatus {
+    param([string]$Text)
+    $ui.TxtStatus.Text = $Text
+}
+
+function Get-AuditorSessionConnection {
+    $sessionSite = ''
+    $sessionProvider = ''
+    $drive = Get-DiscoveryDrive
+    if ($null -ne $drive) {
+        $sessionSite = [string]$drive.Name
+        $sessionProvider = Get-DriveRoot -Drive $drive
+    }
+    $initial = Get-Variable -Name initialSessionConnection -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if (-not $sessionSite -and $null -ne $initial) {
+        return $initial
+    }
+    return @{ SiteCode = $sessionSite; Provider = $sessionProvider }
+}
+
+function Update-AuditBanner {
+    if ($null -eq $script:auditData) {
+        $ui.TxtAuditSummary.Text = 'Load a site database to audit collections.'
+        $ui.TxtIncrementalSummary.Text = 'Incremental: 0 / 200 recommended max'
+        return
+    }
+    $total = @($script:auditData.Rows).Count
+    $shown = if ($null -ne $script:auditView) { @($script:auditView).Count } else { $total }
+    $checked = @($script:auditData.Rows | Where-Object { $_.Selected }).Count
+    $ui.TxtAuditSummary.Text = ('Showing {0} of {1} collections | {2} orphaned | {3} checked' -f $shown, $total, $script:auditData.OrphanedCount, $checked)
+
+    $inc = [int]$script:auditData.IncrementalCount
+    $ui.TxtIncrementalSummary.Text = ('Incremental: {0} / 200 recommended max (Microsoft Learn)' -f $inc)
+    if ($inc -gt 200) {
+        $ui.BorderIncrementalBanner.Background = '#FFF4E5'
+        $ui.BorderIncrementalBanner.BorderBrush = '#D97706'
+    }
+    else {
+        $ui.BorderIncrementalBanner.Background = '#F3F6FA'
+        $ui.BorderIncrementalBanner.BorderBrush = '#C8D4E3'
+    }
+}
+
+function Update-SelectAllHeader {
+    if ($null -eq $ui['ChkSelectAllHeader']) { return }
+    $visible = if ($null -ne $script:auditView) { @($script:auditView) } else { @() }
+    $script:updatingHeaderCheck = $true
+    try {
+        $ui.ChkSelectAllHeader.IsChecked = Get-AuditorSelectAllState -VisibleRows $visible
+    }
+    finally {
+        $script:updatingHeaderCheck = $false
+    }
+}
+
+function Update-AuditFilter {
+    $script:filterState = @{
+        Text = [string]$ui.TxtNameFilter.Text
+        Type = if ($null -ne $ui.CmbTypeFilter.SelectedItem) { [string]$ui.CmbTypeFilter.SelectedItem.Content } else { 'All' }
+        HideBuiltIn = [bool]$ui.ChkHideBuiltIn.IsChecked
+        OnlyEmpty = [bool]$ui.ChkFilterEmpty.IsChecked
+        OnlyIncremental = [bool]$ui.ChkFilterIncremental.IsChecked
+        OnlyNoDeploys = [bool]$ui.ChkFilterNoDeployments.IsChecked
+        OnlyNoDeps = [bool]$ui.ChkFilterNoDependents.IsChecked
+        OnlyNoAdmins = [bool]$ui.ChkFilterNoAdmins.IsChecked
+        OnlyOrphaned = [bool]$ui.ChkFilterOrphaned.IsChecked
+    }
+    if ($null -eq $script:auditView) {
+        Update-SelectAllHeader
+        return
+    }
+    $script:auditView.Filter = {
+        param($item)
+        if ($null -eq $item) { return $false }
+        $f = $script:filterState
+        if ($f.HideBuiltIn -and $item.IsBuiltIn) { return $false }
+        if ($f.Type -ne 'All' -and [string]$item.CollectionType -ne $f.Type) { return $false }
+        if ($f.OnlyEmpty -and -not $item.IsEmpty) { return $false }
+        if ($f.OnlyIncremental -and -not $item.IsIncremental) { return $false }
+        if ($f.OnlyNoDeploys -and -not $item.NoDeployments) { return $false }
+        if ($f.OnlyNoDeps -and -not $item.NoDependents) { return $false }
+        if ($f.OnlyNoAdmins -and -not $item.NoAdminRefs) { return $false }
+        if ($f.OnlyOrphaned -and -not $item.LooksOrphaned) { return $false }
+        if (-not [string]::IsNullOrWhiteSpace($f.Text)) {
+            $matchName = ([string]$item.Name).IndexOf($f.Text, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+            $matchId = ([string]$item.CollectionID).IndexOf($f.Text, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+            $matchFolder = ([string]$item.FolderPath).IndexOf($f.Text, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+            if (-not ($matchName -or $matchId -or $matchFolder)) { return $false }
+        }
+        return $true
+    }
+    $script:auditView.Refresh()
+    Update-AuditBanner
+    Update-SelectAllHeader
+}
+
+function Show-SelectedCollectionDetails {
+    $selected = $ui.GridAudit.SelectedItem
+    if ($null -eq $selected -or $null -eq $script:auditData) {
+        $ui.GridDetailAdmins.ItemsSource = $null
+        $ui.GridDetailDeployments.ItemsSource = $null
+        $ui.GridDetailDependents.ItemsSource = $null
+        $ui.GridDetailQueries.ItemsSource = $null
+        return
+    }
+    Initialize-AuditorRowTypes
+    $id = [string]$selected.CollectionID
+    $admList = New-Object 'System.Collections.Generic.List[CollectionAuditorAdminRow]'
+    if ($script:auditData.AdminsByCollection.ContainsKey($id)) {
+        foreach ($x in @($script:auditData.AdminsByCollection[$id])) {
+            $r = New-Object CollectionAuditorAdminRow
+            $r.CollectionID = [string]$x.CollectionID; $r.AdminID = [int]$x.AdminID; $r.LogonName = [string]$x.LogonName; $r.RoleName = [string]$x.RoleName
+            $admList.Add($r)
+        }
+    }
+    $depList = New-Object 'System.Collections.Generic.List[CollectionAuditorDeploymentRow]'
+    if ($script:auditData.DeploymentsByCollection.ContainsKey($id)) {
+        foreach ($x in @($script:auditData.DeploymentsByCollection[$id])) {
+            $r = New-Object CollectionAuditorDeploymentRow
+            $r.CollectionID = [string]$x.CollectionID; $r.SoftwareName = [string]$x.SoftwareName; $r.FeatureTypeText = [string]$x.FeatureTypeText; $r.IntentText = [string]$x.IntentText; $r.DeploymentTime = [string]$x.DeploymentTime; $r.DeploymentID = [string]$x.DeploymentID
+            $depList.Add($r)
+        }
+    }
+    $chList = New-Object 'System.Collections.Generic.List[CollectionAuditorDependentRow]'
+    if ($script:auditData.DependentsBySource.ContainsKey($id)) {
+        foreach ($x in @($script:auditData.DependentsBySource[$id])) {
+            $r = New-Object CollectionAuditorDependentRow
+            $r.SourceCollectionID = [string]$x.SourceCollectionID; $r.DependentCollectionID = [string]$x.DependentCollectionID; $r.DependentCollectionName = [string]$x.DependentCollectionName; $r.RelationshipType = [int]$x.RelationshipType; $r.RelationshipTypeText = [string]$x.RelationshipTypeText
+            $chList.Add($r)
+        }
+    }
+    $qList = New-Object 'System.Collections.Generic.List[CollectionAuditorQueryRow]'
+    if ($script:auditData.QueriesByCollection.ContainsKey($id)) {
+        foreach ($x in @($script:auditData.QueriesByCollection[$id])) {
+            $r = New-Object CollectionAuditorQueryRow
+            $r.CollectionID = [string]$x.CollectionID; $r.RuleName = [string]$x.RuleName; $r.QueryExpression = [string]$x.QueryExpression
+            $qList.Add($r)
+        }
+    }
+    $ui.GridDetailAdmins.ItemsSource = $admList
+    $ui.GridDetailDeployments.ItemsSource = $depList
+    $ui.GridDetailDependents.ItemsSource = $chList
+    $ui.GridDetailQueries.ItemsSource = $qList
+}
+
+$script:worker = {
+    param($State, $ScriptPath, $Job)
+    try {
+        . $ScriptPath
+        $script:auditorContext = $State
+        $kind = [string]$Job.Kind
+        Write-AuditorLog -Stage -Message ('{0} worker started.' -f $kind)
+
+        if ($kind -eq 'Prefill') {
+            $prefill = @{ SiteCode = ''; Provider = ''; SqlServer = ''; DatabaseName = '' }
+            $importWatch = [System.Diagnostics.Stopwatch]::StartNew()
+            try {
+                if (Get-Module -Name ConfigurationManager) {
+                    Write-AuditorLog -Stage -Message 'Loading the Configuration Manager module for startup discovery.'
+                }
+                Import-CmModule
+            }
+            catch {
+                Write-AuditorLog ('Configuration Manager module was not loaded at startup: {0}. Checking the saved console connection.' -f $_.Exception.Message)
+            }
+            Write-AuditorLog ('Startup Configuration Manager module import finished in {0:N1} s.' -f $importWatch.Elapsed.TotalSeconds)
+
+            $provider = Get-AuditorJobValue -Job $Job -Key 'Provider'
+            $sessionSite = Get-AuditorJobValue -Job $Job -Key 'SessionSiteCode'
+            $sessionProvider = Get-AuditorJobValue -Job $Job -Key 'SessionProvider'
+            $drive = Get-DiscoveryDrive
+            $driveSite = ''
+            $driveProvider = ''
+            if ($null -ne $drive) {
+                $driveSite = [string]$drive.Name
+                $driveProvider = Get-DriveRoot -Drive $drive
+                Write-AuditorLog ('Configuration Manager site drive: {0}; SMS Provider: {1}.' -f $driveSite, $driveProvider)
+            }
+            $site = ''
+            if ($provider) {
+                Write-AuditorLog ('Using the SMS Provider entered in the window: {0}' -f $provider)
+                if ($sessionSite -and (-not $sessionProvider -or $sessionProvider -eq $provider)) { $site = $sessionSite }
+                elseif ($driveSite -and (-not $driveProvider -or $driveProvider -eq $provider)) { $site = $driveSite }
+            }
+            elseif ($sessionSite -or $sessionProvider) {
+                $site = $sessionSite
+                $provider = $sessionProvider
+                Write-AuditorLog ('Using the main session site drive. Site code: {0}; SMS Provider: {1}.' -f $site, $provider)
+                if (-not $provider -and $driveProvider -and (-not $site -or $site -eq $driveSite)) {
+                    $provider = $driveProvider
+                }
+            }
+            elseif ($driveSite) {
+                $site = $driveSite
+                $provider = $driveProvider
+            }
+
+            if (-not $provider) {
+                Write-AuditorLog -Stage -Message 'Discovering the SMS Provider.'
+                $provider = [string](Get-DiscoveredProvider -ProviderMachineName '' -SqlServer '')
+            }
+            $prefill.Provider = [string]$provider
+            try {
+                if ($site) {
+                    Write-AuditorLog ('Using site code {0} from the ConfigMgr site drive.' -f $site)
+                }
+                else {
+                    Write-AuditorLog -Stage -Message 'Discovering the site code.'
+                    $site = Get-DiscoveredSiteCode -SiteCode '' -ProviderMachineName $provider
+                }
+                $prefill.SiteCode = [string]$site
+                if ($provider) {
+                    Write-AuditorLog -Stage -Message ('Discovering SQL Server and database for site {0}.' -f $site)
+                    $settings = Get-DiscoveredSqlSettings -SqlServer '' -DatabaseName '' -DatabaseSpecified $false -SiteCode $site -ProviderMachineName $provider
+                    $prefill.SqlServer = [string]$settings.SqlServer
+                    $prefill.DatabaseName = [string]$settings.DatabaseName
+                    Write-AuditorLog ('SQL Server: {0}; database: {1}.' -f $prefill.SqlServer, $prefill.DatabaseName)
+                }
+            }
+            catch {
+                if ($provider) {
+                    Write-AuditorLog ('WARNING: Connection fields were not fully prefilled: {0}' -f $_.Exception.Message)
+                }
+                else {
+                    Write-AuditorLog 'Startup discovery could not find the site without an SMS Provider. Enter the SMS Provider in the Provider field.'
+                }
+            }
+            $State.Result = $prefill
+        }
+        else {
+            $site = Get-AuditorJobValue -Job $Job -Key 'SiteCode'
+            $sql = Get-AuditorJobValue -Job $Job -Key 'SqlServer'
+            $database = Get-AuditorJobValue -Job $Job -Key 'DatabaseName'
+            $provider = Get-AuditorJobValue -Job $Job -Key 'Provider'
+            $providerDiscoveryAttempted = $false
+
+            if ($kind -eq 'Audit') {
+                if ($site -and $sql -and $database) {
+                    Write-AuditorLog 'Site code, SQL Server and database are filled. Skipping connection discovery.'
+                    $Job.SiteCode = $site.ToUpperInvariant()
+                    $Job.SqlServer = $sql
+                    $Job.DatabaseName = $database
+                }
+                else {
+                    if (-not $provider) {
+                        Write-AuditorLog -Stage -Message 'Discovering the SMS Provider.'
+                        $providerDiscoveryAttempted = $true
+                        $provider = [string](Get-DiscoveredProvider -ProviderMachineName '' -SqlServer $sql -SessionProvider (Get-AuditorJobValue -Job $Job -Key 'SessionProvider') -SkipModuleImport)
+                    }
+                    if ($provider) { Write-AuditorLog ('SMS Provider: {0}' -f $provider) }
+                    if (-not $site) {
+                        $sessionSite = Get-AuditorJobValue -Job $Job -Key 'SessionSiteCode'
+                        $sessionProvider = Get-AuditorJobValue -Job $Job -Key 'SessionProvider'
+                        if ($sessionSite -and (-not $provider -or -not $sessionProvider -or $provider -eq $sessionProvider)) {
+                            $site = $sessionSite
+                            Write-AuditorLog ('Using site code {0} from the main session site drive.' -f $site)
+                        }
+                        else {
+                            Write-AuditorLog -Stage -Message 'Discovering the site code.'
+                        }
+                    }
+                    $Job.SiteCode = Get-DiscoveredSiteCode -SiteCode $site -ProviderMachineName $provider
+                    Write-AuditorLog ('Site code: {0}' -f $Job.SiteCode)
+                    if (-not $sql -or -not $database) {
+                        Write-AuditorLog -Stage -Message 'Discovering SQL Server and database.'
+                    }
+                    $settings = Get-DiscoveredSqlSettings -SqlServer $sql -DatabaseName $database -DatabaseSpecified ([bool]$database) -SiteCode ([string]$Job.SiteCode) -ProviderMachineName $provider
+                    $Job.SqlServer = $settings.SqlServer
+                    $Job.DatabaseName = $settings.DatabaseName
+                    Write-AuditorLog ('SQL Server: {0}; database: {1}.' -f $Job.SqlServer, $Job.DatabaseName)
+                }
+
+                if (-not $provider -and -not $providerDiscoveryAttempted) {
+                    $provider = [string](Get-DiscoveredProvider -ProviderMachineName '' -SqlServer (Get-AuditorJobValue -Job $Job -Key 'SqlServer') -SessionProvider (Get-AuditorJobValue -Job $Job -Key 'SessionProvider') -SkipModuleImport)
+                }
+                $Job.Provider = [string]$provider
+                $State.Connection = @{
+                    SiteCode = Get-AuditorJobValue -Job $Job -Key 'SiteCode'
+                    SqlServer = Get-AuditorJobValue -Job $Job -Key 'SqlServer'
+                    DatabaseName = Get-AuditorJobValue -Job $Job -Key 'DatabaseName'
+                    Provider = $provider
+                }
+
+                $State.Result = Read-FullCollectionAudit -SqlServer $Job.SqlServer -DatabaseName $Job.DatabaseName
+            }
+            elseif ($kind -eq 'Delete') {
+                if (-not $provider) {
+                    Write-AuditorLog -Stage -Message 'Discovering the SMS Provider.'
+                    $provider = [string](Get-DiscoveredProvider -ProviderMachineName '' -SqlServer $sql -SessionProvider (Get-AuditorJobValue -Job $Job -Key 'SessionProvider'))
+                }
+                if (-not $site) {
+                    $site = Get-DiscoveredSiteCode -SiteCode '' -ProviderMachineName $provider
+                }
+                $Job.SiteCode = $site.ToUpperInvariant()
+                $Job.Provider = [string]$provider
+                $State.Connection = @{
+                    SiteCode = $Job.SiteCode
+                    SqlServer = $sql
+                    DatabaseName = $database
+                    Provider = $Job.Provider
+                }
+                if (-not [bool]$Job.DryRun) {
+                    Connect-CmDrive -SiteCode $Job.SiteCode -Provider $Job.Provider
+                }
+                $State.Result = Invoke-CollectionDeletePlan -Plan $Job.Plan -StripAdminScopes:([bool]$Job.StripAdminScopes) -DryRun:([bool]$Job.DryRun)
+            }
+        }
+        Write-AuditorLog ('{0} worker finished.' -f $Job.Kind)
+    }
+    catch {
+        $State.ErrorMsg = Get-AuditorExceptionMessage -Exception $_.Exception
+        Write-AuditorLog ('ERROR in {0}: {1}' -f $Job.Kind, $State.ErrorMsg)
+    }
+    finally {
+        $State.Done = $true
+    }
+}
+
+function Set-AuditorBusy {
+    param([bool]$Busy)
+    foreach ($name in @('BtnLoadAudit', 'BtnPreviewDelete', 'BtnDeleteChecked', 'BtnExportAudit', 'BtnExportPlan')) {
+        $ui[$name].IsEnabled = -not $Busy
+    }
+    $ui.BtnCancel.IsEnabled = $Busy
+    $ui.BarProgress.Visibility = if ($Busy) { 'Visible' } else { 'Hidden' }
+}
+
+function Show-AuditorWorkLog {
+    param([Parameter(Mandatory)]$Work)
+    $lines = @(Receive-AuditorLog -Work $Work)
+    if ($lines.Count -eq 0) { return }
+    $ui.TxtLog.AppendText(($lines -join [Environment]::NewLine) + [Environment]::NewLine)
+    $ui.TxtLog.ScrollToEnd()
+}
+
+function Close-AuditorRunspace {
+    param([Parameter(Mandatory)]$Work)
+    try {
+        if ($Work.Handle.IsCompleted) { [void]$Work.PowerShell.EndInvoke($Work.Handle) }
+    }
+    catch {
+        Write-Verbose $_.Exception.Message
+    }
+    try { $Work.PowerShell.Dispose() } catch { Write-Verbose $_.Exception.Message }
+    try { $Work.Runspace.Dispose() } catch { Write-Verbose $_.Exception.Message }
+}
+
+function Update-AuditorCleanup {
+    for ($i = $script:cancelledWork.Count - 1; $i -ge 0; $i--) {
+        $old = $script:cancelledWork[$i]
+        $stopped = $false
+        if ($null -ne $old.StopHandle) { $stopped = [bool]$old.StopHandle.IsCompleted }
+        if ($stopped -or ([bool]$old.Handle.IsCompleted)) {
+            if ([bool]$old.Handle.IsCompleted -and ($null -eq $old.StopHandle -or $stopped)) {
+                Show-AuditorWorkLog -Work $old
+                $script:cancelledWork.RemoveAt($i)
+                Close-AuditorRunspace -Work $old
+            }
+        }
+    }
+}
+
+function Start-UiWork {
+    param([hashtable]$Job)
+    if ($null -ne $script:work -and [string]$script:work.Job.Kind -eq 'Prefill' -and [string]$Job.Kind -ne 'Prefill') {
+        Stop-UiWork
+    }
+    if ($null -ne $script:work) {
+        Write-UiLog ('Ignoring {0} click: {1} is already in progress (step: {2}).' -f $Job.Kind, $script:work.Job.Kind, $script:work.State.Step)
+        return
+    }
+    if ([string]$Job.Kind -eq 'Delete') {
+        foreach ($old in @($script:cancelledWork)) {
+            if ([string]$old.Job.Kind -eq 'Delete') {
+                Write-UiLog 'The cancelled delete run is still stopping. Wait for it to stop before starting another delete.'
+                return
+            }
+        }
+    }
+
+    $mainSession = Get-AuditorSessionConnection
+    if (-not (Get-AuditorJobValue -Job $Job -Key 'SessionSiteCode') -and -not (Get-AuditorJobValue -Job $Job -Key 'SessionProvider')) {
+        $Job['SessionSiteCode'] = [string]$mainSession.SiteCode
+        $Job['SessionProvider'] = [string]$mainSession.Provider
+    }
+
+    $state = [hashtable]::Synchronized(@{
+            Step = 'Starting.'
+            StepStarted = 0.0
+            StepNumber = 0
+            Watch = [System.Diagnostics.Stopwatch]::StartNew()
+            Log = [System.Collections.ArrayList]::Synchronized((New-Object -TypeName 'System.Collections.ArrayList'))
+            LogLock = $script:logLock
+            LogPath = $script:logPath
+            Done = $false
+            Cancelled = $false
+            Result = $null
+            Connection = $null
+            ErrorMsg = $null
+        })
+    $runspace = [runspacefactory]::CreateRunspace()
+    $runspace.ApartmentState = 'STA'
+    $runspace.Open()
+    $ps = [powershell]::Create()
+    $ps.Runspace = $runspace
+    [void]$ps.AddScript($script:worker.ToString()).AddArgument($state).AddArgument($PSCommandPath).AddArgument($Job)
+    Write-UiLog ('Starting {0}.' -f $Job.Kind)
+    $handle = $ps.BeginInvoke()
+    $script:work = @{
+        State = $state
+        PowerShell = $ps
+        Runspace = $runspace
+        Handle = $handle
+        Job = $Job
+        LogIndex = 0
+        WarnedStep = -1
+        LastWarning = 0.0
+        StopHandle = $null
+    }
+    Set-AuditorBusy -Busy $true
+    Set-UiStatus -Text ('Running {0}...' -f $Job.Kind)
+    $script:timer.Start()
+}
+
+function Stop-UiWork {
+    if ($null -eq $script:work) { return }
+    $work = $script:work
+    $script:work = $null
+    $work.State.Cancelled = $true
+    Show-AuditorWorkLog -Work $work
+    Write-UiLog ('Cancelling {0} (step: {1})...' -f $work.Job.Kind, $work.State.Step)
+    try {
+        $work.StopHandle = $work.PowerShell.BeginStop($null, $null)
+    }
+    catch {
+        Write-UiLog ('Cancel requested, but stop signaled an error: {0}' -f $_.Exception.Message)
+    }
+    [void]$script:cancelledWork.Add($work)
+    Set-AuditorBusy -Busy $false
+    Set-UiStatus -Text ('Cancelled {0}.' -f $work.Job.Kind)
+}
+
+function Set-AuditorFilledField {
+    param([string]$Name, [AllowEmptyString()][AllowNull()][string]$Value)
+    if ([string]::IsNullOrWhiteSpace($Value)) { return }
+    if ([string]::IsNullOrWhiteSpace($ui[$Name].Text)) {
+        $ui[$Name].Text = $Value.Trim()
+    }
+}
+
+function Complete-UiWork {
+    $work = $script:work
+    $script:work = $null
+    $state = $work.State
+    try {
+        try { [void]$work.PowerShell.EndInvoke($work.Handle) }
+        catch {
+            if (-not $state.ErrorMsg) { $state.ErrorMsg = $_.Exception.Message }
+        }
+        Show-AuditorWorkLog -Work $work
+        try { $work.PowerShell.Dispose() } catch { Write-Verbose $_.Exception.Message }
+        try { $work.Runspace.Dispose() } catch { Write-Verbose $_.Exception.Message }
+    }
+    catch {
+        if (-not $state.ErrorMsg) { $state.ErrorMsg = $_.Exception.Message }
+    }
+
+    Set-UiStatus -Text 'Ready.'
+    try {
+        if ($null -ne $state.Connection) {
+            Set-AuditorFilledField -Name 'TxtSiteCode' -Value $state.Connection.SiteCode
+            Set-AuditorFilledField -Name 'TxtSqlServer' -Value $state.Connection.SqlServer
+            Set-AuditorFilledField -Name 'TxtDatabase' -Value $state.Connection.DatabaseName
+            Set-AuditorFilledField -Name 'TxtProvider' -Value $state.Connection.Provider
+        }
+        if ($state.ErrorMsg) {
+            Write-UiLog ('Stopped: {0}' -f $state.ErrorMsg)
+            Set-UiStatus -Text ('Stopped: {0}' -f $state.ErrorMsg)
+            return
+        }
+
+        switch ([string]$work.Job.Kind) {
+            'Prefill' {
+                $result = $state.Result
+                Set-AuditorFilledField -Name 'TxtSiteCode' -Value $result.SiteCode
+                Set-AuditorFilledField -Name 'TxtSqlServer' -Value $result.SqlServer
+                Set-AuditorFilledField -Name 'TxtDatabase' -Value $result.DatabaseName
+                Set-AuditorFilledField -Name 'TxtProvider' -Value $result.Provider
+                Set-UiStatus -Text 'Ready.'
+            }
+            'Audit' {
+                $ui.GridAudit.ItemsSource = $null
+                foreach ($col in $ui.GridAudit.Columns) { $col.SortDirection = $null }
+                $script:auditData = $state.Result
+                $typedRows = ConvertTo-AuditorRowList -Rows @($script:auditData.Rows)
+                foreach ($r in $typedRows) {
+                    $r.add_PropertyChanged({
+                            if (-not $script:updatingHeaderCheck) {
+                                Update-AuditBanner
+                                Update-SelectAllHeader
+                            }
+                        })
+                }
+                $script:auditRows = $typedRows
+                $script:auditData.Rows = $typedRows
+                $script:auditView = [System.Windows.Data.CollectionViewSource]::GetDefaultView($script:auditRows)
+                $ui.GridAudit.ItemsSource = $script:auditView
+                Update-AuditFilter
+                Show-SelectedCollectionDetails
+                $elapsed = $state.Watch.Elapsed.TotalSeconds
+                Set-UiStatus -Text ('Loaded {0} collections in {1:N1} s.' -f $script:auditRows.Count, $elapsed)
+                Write-UiLog ('Loaded {0} collections ({1} incremental, {2} orphaned) in {3:N1} s.' -f $script:auditRows.Count, $script:auditData.IncrementalCount, $script:auditData.OrphanedCount, $elapsed)
+            }
+            'Delete' {
+                $summary = $state.Result
+                $script:currentPlan = ConvertTo-AuditorPlanRowList -Plan @($summary.Plan)
+                $ui.GridPlan.ItemsSource = $null
+                foreach ($col in $ui.GridPlan.Columns) { $col.SortDirection = $null }
+                $ui.GridPlan.ItemsSource = [System.Windows.Data.CollectionViewSource]::GetDefaultView($script:currentPlan)
+                $ui.TabBottom.SelectedIndex = 1
+                if ($summary.DryRun -gt 0) {
+                    Set-UiStatus -Text ('Dry run finished: {0} would delete, {1} blocked.' -f $summary.DryRun, $summary.Blocked)
+                }
+                else {
+                    Set-UiStatus -Text ('Delete finished: {0} deleted, {1} blocked, {2} failed.' -f $summary.Deleted, $summary.Blocked, $summary.Failed)
+                }
+            }
+        }
+    }
+    catch {
+        Write-UiLog ('Could not show the result: {0}' -f $_.Exception.Message)
+        Set-UiStatus -Text ('Error: {0}' -f $_.Exception.Message)
+    }
+    finally {
+        Set-AuditorBusy -Busy $false
+    }
+}
+
+$script:timer = New-Object -TypeName 'System.Windows.Threading.DispatcherTimer'
+$script:timer.Interval = [TimeSpan]::FromMilliseconds(200)
+$script:timer.Add_Tick({
+        try {
+            Update-AuditorCleanup
+            if ($null -eq $script:work) {
+                if ($script:cancelledWork.Count -eq 0) { $script:timer.Stop() }
+                return
+            }
+            Show-AuditorWorkLog -Work $script:work
+            $state = $script:work.State
+            $elapsed = $state.Watch.Elapsed.TotalSeconds
+            $stepElapsed = $elapsed - [double]$state.StepStarted
+            Set-UiStatus -Text ('{0} ({1:N0} s) - {2}' -f $script:work.Job.Kind, $elapsed, $state.Step)
+            if ($stepElapsed -ge 60.0 -and ($script:work.WarnedStep -ne [int]$state.StepNumber -or ($elapsed - [double]$script:work.LastWarning) -ge 60.0)) {
+                $script:work.WarnedStep = [int]$state.StepNumber
+                $script:work.LastWarning = $elapsed
+                Write-UiLog ('WARNING: Step still running after {0:N0} s: {1}. Use Cancel to stop.' -f $stepElapsed, $state.Step)
+            }
+            if ([bool]$state.Done -or [bool]$script:work.Handle.IsCompleted) {
+                Complete-UiWork
+            }
+        }
+        catch {
+            Write-UiLog ('Timer update failed: {0}' -f $_.Exception.Message)
+        }
+    })
+
+function Get-CheckedCollectionIds {
+    if ($null -eq $script:auditData) { return @() }
+    return @($script:auditData.Rows | Where-Object { $_.Selected } | ForEach-Object { [string]$_.CollectionID })
+}
+
+$ui.BtnLoadAudit.Add_Click({
+        Start-UiWork -Job @{
+            Kind = 'Audit'
+            SiteCode = $ui.TxtSiteCode.Text.Trim()
+            SqlServer = $ui.TxtSqlServer.Text.Trim()
+            DatabaseName = $ui.TxtDatabase.Text.Trim()
+            Provider = $ui.TxtProvider.Text.Trim()
+        }
+    })
+
+$ui.BtnCancel.Add_Click({ Stop-UiWork })
+
+foreach ($filterBox in @('ChkHideBuiltIn', 'ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterNoDeployments', 'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned')) {
+    $ui[$filterBox].Add_Checked({ Update-AuditFilter })
+    $ui[$filterBox].Add_Unchecked({ Update-AuditFilter })
+}
+$ui.TxtNameFilter.Add_TextChanged({ Update-AuditFilter })
+$ui.CmbTypeFilter.Add_SelectionChanged({ Update-AuditFilter })
+
+$ui.BtnClearFilters.Add_Click({
+        $ui.TxtNameFilter.Text = ''
+        $ui.CmbTypeFilter.SelectedIndex = 0
+        $ui.ChkHideBuiltIn.IsChecked = $true
+        foreach ($filterBox in @('ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterNoDeployments', 'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned')) {
+            $ui[$filterBox].IsChecked = $false
+        }
+        Update-AuditFilter
+    })
+
+$ui.BtnSelectAll.Add_Click({
+        if ($null -eq $script:auditView) { return }
+        $script:updatingHeaderCheck = $true
+        try {
+            foreach ($row in @($script:auditView)) {
+                if (-not $row.IsBuiltIn) { $row.Selected = $true }
+            }
+        }
+        finally {
+            $script:updatingHeaderCheck = $false
+        }
+        Update-AuditBanner
+        Update-SelectAllHeader
+    })
+
+$ui.BtnSelectNone.Add_Click({
+        if ($null -eq $script:auditData) { return }
+        $script:updatingHeaderCheck = $true
+        try {
+            foreach ($row in @($script:auditData.Rows)) { $row.Selected = $false }
+        }
+        finally {
+            $script:updatingHeaderCheck = $false
+        }
+        Update-AuditBanner
+        Update-SelectAllHeader
+    })
+
+$ui.ChkSelectAllHeader.Add_Click({
+        if ($script:updatingHeaderCheck -or $null -eq $script:auditView) { return }
+        $check = ([bool]$ui.ChkSelectAllHeader.IsChecked)
+        $script:updatingHeaderCheck = $true
+        try {
+            foreach ($row in @($script:auditView)) {
+                if (-not $row.IsBuiltIn) { $row.Selected = $check }
+            }
+        }
+        finally {
+            $script:updatingHeaderCheck = $false
+        }
+        Update-AuditBanner
+        Update-SelectAllHeader
+    })
+
+$ui.GridAudit.Add_SelectionChanged({ Show-SelectedCollectionDetails })
+$ui.GridAudit.Add_CurrentCellChanged({ Update-AuditBanner })
+
+$ui.BtnPreviewDelete.Add_Click({
+        if ($null -eq $script:auditData) {
+            Write-UiLog 'Load the audit before previewing a delete plan.'
+            return
+        }
+        $ids = @(Get-CheckedCollectionIds)
+        if ($ids.Count -eq 0) {
+            Write-UiLog 'Check at least one collection before previewing a delete plan.'
+            return
+        }
+        $planParams = @{
+            AuditData = $script:auditData
+            SelectedIds = $ids
+            IncludeExternalDependents = ([bool]$ui.ChkIncludeExternal.IsChecked)
+            StripAdminScopes = ([bool]$ui.ChkStripAdmins.IsChecked)
+        }
+        $script:currentPlan = @(New-CollectionDeletePlan @planParams)
+        $script:currentPlan = ConvertTo-AuditorPlanRowList -Plan $script:currentPlan
+        $ui.GridPlan.ItemsSource = $null
+        foreach ($col in $ui.GridPlan.Columns) { $col.SortDirection = $null }
+        $ui.GridPlan.ItemsSource = [System.Windows.Data.CollectionViewSource]::GetDefaultView($script:currentPlan)
+        $ui.TabBottom.SelectedIndex = 1
+        $readyCount = @($script:currentPlan | Where-Object { $_.CanDelete }).Count
+        $blockedCount = @($script:currentPlan | Where-Object { -not $_.CanDelete }).Count
+        Write-UiLog ('Delete plan built: {0} ready to delete, {1} blocked.' -f $readyCount, $blockedCount)
+        Set-UiStatus -Text ('Delete plan: {0} ready, {1} blocked.' -f $readyCount, $blockedCount)
+    })
+
+$ui.BtnDeleteChecked.Add_Click({
+        if ($null -eq $script:auditData) {
+            Write-UiLog 'Load the audit before deleting collections.'
+            return
+        }
+        $ids = @(Get-CheckedCollectionIds)
+        if ($ids.Count -eq 0) {
+            Write-UiLog 'Check at least one collection to delete.'
+            return
+        }
+        $strip = [bool]$ui.ChkStripAdmins.IsChecked
+        $includeExt = [bool]$ui.ChkIncludeExternal.IsChecked
+        $dryRun = [bool]$ui.ChkDryRun.IsChecked
+
+        $planParams = @{
+            AuditData = $script:auditData
+            SelectedIds = $ids
+            IncludeExternalDependents = $includeExt
+            StripAdminScopes = $strip
+        }
+        $plan = @(New-CollectionDeletePlan @planParams)
+        $script:currentPlan = ConvertTo-AuditorPlanRowList -Plan $plan
+        $ui.GridPlan.ItemsSource = $null
+        foreach ($col in $ui.GridPlan.Columns) { $col.SortDirection = $null }
+        $ui.GridPlan.ItemsSource = [System.Windows.Data.CollectionViewSource]::GetDefaultView($script:currentPlan)
+        $ui.TabBottom.SelectedIndex = 1
+
+        $deletable = @($plan | Where-Object { $_.CanDelete })
+        $blocked = @($plan | Where-Object { -not $_.CanDelete })
+        $autoAdded = @($deletable | Where-Object { $_.Source -eq 'Auto-added dependent' })
+        $adminCount = 0
+        $deployCount = 0
+        foreach ($item in $deletable) {
+            if ($strip) { $adminCount += [int]$item.AdminCount }
+            $deployCount += [int]$item.DeploymentCount
+        }
+
+        if ($deletable.Count -eq 0) {
+            [void][System.Windows.MessageBox]::Show(
+                ('All {0} selected collection(s) are blocked. Check the Delete Plan tab for blockers.' -f $blocked.Count),
+                'Nothing to Delete',
+                [System.Windows.MessageBoxButton]::OK,
+                [System.Windows.MessageBoxImage]::Warning
+            )
+            return
+        }
+
+        $modeText = if ($dryRun) { 'DRY RUN (no changes will be made)' } else { 'LIVE DELETE (permanent changes via ConfigMgr provider)' }
+        $prompt = @(
+            ('Mode: {0}' -f $modeText),
+            '',
+            ('Collections to delete          : {0}' -f $deletable.Count),
+            ('Auto-added external dependents : {0}' -f $autoAdded.Count),
+            ('Blocked / skipped              : {0}' -f $blocked.Count),
+            ('Admin scope assignments to strip: {0}' -f $adminCount),
+            ('Targeted deployments removed   : {0}' -f $deployCount),
+            '',
+            'Proceed?'
+        ) -join [Environment]::NewLine
+
+        $icon = if ($dryRun) { [System.Windows.MessageBoxImage]::Information } else { [System.Windows.MessageBoxImage]::Warning }
+        $answer = [System.Windows.MessageBox]::Show($prompt, 'Confirm Collection Delete', [System.Windows.MessageBoxButton]::YesNo, $icon)
+        if ($answer -ne [System.Windows.MessageBoxResult]::Yes) {
+            Write-UiLog 'Delete cancelled at confirmation dialog.'
+            return
+        }
+
+        Start-UiWork -Job @{
+            Kind = 'Delete'
+            SiteCode = $ui.TxtSiteCode.Text.Trim()
+            SqlServer = $ui.TxtSqlServer.Text.Trim()
+            DatabaseName = $ui.TxtDatabase.Text.Trim()
+            Provider = $ui.TxtProvider.Text.Trim()
+            Plan = $plan
+            StripAdminScopes = $strip
+            DryRun = $dryRun
+        }
+    })
+
+$ui.BtnExportAudit.Add_Click({
+        if ($null -eq $script:auditData) {
+            Write-UiLog 'Load the audit before exporting.'
+            return
+        }
+        $dialog = New-Object Microsoft.Win32.SaveFileDialog
+        $dialog.Filter = 'CSV files (*.csv)|*.csv|All files (*.*)|*.*'
+        $dialog.FileName = 'collection-audit.csv'
+        if ($dialog.ShowDialog() -eq $true) {
+            try {
+                $rowsToExport = if ($null -ne $script:auditView) { @($script:auditView) } else { @($script:auditData.Rows) }
+                Export-AuditCsv -Rows $rowsToExport -Path $dialog.FileName
+                Write-UiLog ('Exported {0} audit rows to {1}.' -f $rowsToExport.Count, $dialog.FileName)
+            }
+            catch {
+                Write-UiLog ('Export failed: {0}' -f $_.Exception.Message)
+            }
+        }
+    })
+
+$ui.BtnExportPlan.Add_Click({
+        if (@($script:currentPlan).Count -eq 0) {
+            Write-UiLog 'Preview or run a delete plan before exporting.'
+            return
+        }
+        $dialog = New-Object Microsoft.Win32.SaveFileDialog
+        $dialog.Filter = 'CSV files (*.csv)|*.csv|All files (*.*)|*.*'
+        $dialog.FileName = 'collection-delete-plan.csv'
+        if ($dialog.ShowDialog() -eq $true) {
+            try {
+                Export-DeletePlanCsv -Plan $script:currentPlan -Path $dialog.FileName
+                Write-UiLog ('Exported {0} delete plan rows to {1}.' -f @($script:currentPlan).Count, $dialog.FileName)
+            }
+            catch {
+                Write-UiLog ('Export failed: {0}' -f $_.Exception.Message)
+            }
+        }
+    })
+
+$window.Add_ContentRendered({
+        try {
+            $session = Get-AuditorSessionConnection
+            if ($null -eq $script:work) {
+                Start-UiWork -Job @{
+                    Kind = 'Prefill'
+                    Provider = $ui.TxtProvider.Text.Trim()
+                    SessionSiteCode = [string]$session.SiteCode
+                    SessionProvider = [string]$session.Provider
+                }
+            }
+        }
+        catch {
+            Write-UiLog ('Connection fields were not prefilled: {0}' -f $_.Exception.Message)
+        }
+    })
+
+$window.Add_Closing({
+        if ($null -ne $script:work) { Stop-UiWork }
+    })
+
+[void]$window.ShowDialog()

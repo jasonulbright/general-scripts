@@ -9,6 +9,7 @@ Scripts for Microsoft Configuration Manager (ConfigMgr). Most scripts need the C
 | [`Applications/`](Applications/) | Creators for ConfigMgr applications, and the version upgrade tool. |
 | [`Baselines/`](Baselines/) | Builders for Configuration Items and Configuration Baselines, grouped by category (Compliance, Configuration, CVE-Remediation, Hardening, Maintenance). |
 | [`Client/`](Client/) | Scripts for clients: the self-service diagnostic and the management point reset. |
+| [`CollectionAuditorGUI/`](CollectionAuditorGUI/) | Proof of concept: a WPF window that audits collections via read-only SQL and performs mass cleanup (including stripping RBAC admin scope assignments) via provider cmdlets. |
 | [`CollectionCreatorGUI/`](CollectionCreatorGUI/) | Proof of concept: a WPF window that discovers installed software and creates device collections. |
 | [`Collections/`](Collections/) | Creators for device collections. |
 | [`DotNetCleanup/`](DotNetCleanup/) | Four steps and a runner that create collections, download, package, and uninstall Microsoft Windows Desktop Runtime versions. |

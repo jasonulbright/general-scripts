@@ -73,11 +73,11 @@ Creates a collection named exactly `<ARP display name>` for each distinct `ARPDi
 | `-ProviderMachineName` | discovered when omitted; the SMS Provider used for WMI and for a new site drive |
 | `-DatabaseName` | discovered when omitted; otherwise `CM_<site code>` |
 | `-LimitingCollectionName` | `All Systems`; type the exact name. Step 1 looks up only this collection and stops if it does not exist |
-| `-CollectionFolderPath` | `DeviceCollection\Inventory\.NET Runtimes` |
+| `-CollectionFolderPath` | `Inventory\.NET Runtimes` (relative to `DeviceCollection\`; full paths starting with `DeviceCollection\` or `Device Collections\` are also accepted) |
 | `-RefreshDays` | 7 |
 | `-NameFilter` | `Microsoft Windows Desktop Runtime - %` |
 
-The console shows this folder as Device Collections. The site drive path is `DeviceCollection`, with no space and no trailing s. Step 1 builds it as `"$($SiteCode):\DeviceCollection\..."`. A path that starts with `Device Collections` is rewritten to `DeviceCollection`. Missing subfolders are created one level at a time.
+The console shows this folder as Device Collections. The site drive root is `DeviceCollection` (no space, no trailing s). Pass `-CollectionFolderPath` relative to that root (default `Inventory\.NET Runtimes`); a full path starting with `DeviceCollection\`, `Device Collections\`, or `<SiteCode>:\` is also accepted and normalized. Step 1 builds the path as `"$($SiteCode):\DeviceCollection\<subpath>"` and creates missing subfolders one level at a time.
 
 The collections in the console may be under Device Collections > Applications > ARP > .NET, with limiting collection "Patching - All Workstations". Pass `-CollectionFolderPath` and `-LimitingCollectionName` to match that.
 

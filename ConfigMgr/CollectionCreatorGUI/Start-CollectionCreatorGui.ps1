@@ -659,9 +659,10 @@ function New-CmConsoleFolder {
         [Parameter(Mandatory)][AllowEmptyString()][string]$CollectionFolderPath,
         [switch]$DryRun
     )
-    $CollectionFolderPath = ConvertTo-DeviceCollectionFolderPath -Path $CollectionFolderPath
-    $folderRoot = "$($SiteCode):\$CollectionFolderPath"
-    if ([string]::IsNullOrWhiteSpace($CollectionFolderPath)) { return "$($SiteCode):\" }
+    $subPath = ConvertTo-DeviceCollectionSubPath -Path $CollectionFolderPath
+    if ([string]::IsNullOrWhiteSpace($subPath)) { return "$($SiteCode):\DeviceCollection" }
+    $CollectionFolderPath = "DeviceCollection\$subPath"
+    $folderRoot = "$($SiteCode):\DeviceCollection\$subPath"
     if (-not (Test-Path -Path $folderRoot)) {
         $parts = $CollectionFolderPath -split '\\'
         $current = "$($SiteCode):\"
@@ -815,20 +816,25 @@ function Get-FileSystemPath {
     return ('Microsoft.PowerShell.Core\FileSystem::' + $Path)
 }
 
-function ConvertTo-DeviceCollectionFolderPath {
+function ConvertTo-DeviceCollectionSubPath {
     param([AllowEmptyString()][string]$Path)
     if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
     $normalized = $Path.Trim().Replace('/', '\')
     $normalized = [regex]::Replace($normalized, '^[A-Za-z0-9]{3}:\\', '')
     $parts = @($normalized -split '\\' | Where-Object { $_ -ne '' })
     if ($parts.Count -eq 0) { return '' }
-    if ($parts[0] -in @('Device Collections', 'DeviceCollections', 'Device Collection')) {
-        $parts[0] = 'DeviceCollection'
-    }
-    elseif ($parts[0] -ne 'DeviceCollection') {
-        $parts = @('DeviceCollection') + $parts
+    if ($parts[0] -in @('DeviceCollection', 'Device Collections', 'DeviceCollections', 'Device Collection')) {
+        if ($parts.Count -eq 1) { return '' }
+        $parts = @($parts[1..($parts.Count - 1)])
     }
     return ($parts -join '\')
+}
+
+function ConvertTo-DeviceCollectionFolderPath {
+    param([AllowEmptyString()][string]$Path)
+    $subPath = ConvertTo-DeviceCollectionSubPath -Path $Path
+    if ([string]::IsNullOrWhiteSpace($subPath)) { return '' }
+    return ('DeviceCollection\' + $subPath)
 }
 
 function Get-CmSiteDrives {
@@ -1104,6 +1110,125 @@ function Get-DiscoveredSqlSettings {
     return [pscustomobject]@{ SqlServer = $sql.Trim(); DatabaseName = $database.Trim() }
 }
 
+function Initialize-CreatorRowTypes {
+    if (-not ('CollectionCreatorAppRow' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+
+public class CollectionCreatorAppRow : INotifyPropertyChanged {
+    private bool _selected;
+    public bool Selected {
+        get { return _selected; }
+        set {
+            if (_selected != value) {
+                _selected = value;
+                var h = PropertyChanged;
+                if (h != null) h(this, new PropertyChangedEventArgs("Selected"));
+            }
+        }
+    }
+    public string ArpDisplayName { get; set; }
+    public string AppName { get; set; }
+    public string Version { get; set; }
+    public Version ParsedVersion { get; set; }
+    public string Bitness { get; set; }
+    public int DeviceCount { get; set; }
+    public event PropertyChangedEventHandler PropertyChanged;
+}
+
+public class CollectionCreatorPlanRow : INotifyPropertyChanged {
+    private string _status;
+    public string Name { get; set; }
+    public string AppName { get; set; }
+    public string Version { get; set; }
+    public string Bitness { get; set; }
+    public string Comparison { get; set; }
+    public string Mode { get; set; }
+    public string VersionList { get; set; }
+    public string[] Versions { get; set; }
+    public string[] ArpDisplayNames { get; set; }
+    public string Wql { get; set; }
+    public bool Exists { get; set; }
+    public bool MatchingApp { get; set; }
+    public string ApplicationName { get; set; }
+    public string Problem { get; set; }
+    public string Status {
+        get { return _status; }
+        set {
+            if (_status != value) {
+                _status = value;
+                var h = PropertyChanged;
+                if (h != null) h(this, new PropertyChangedEventArgs("Status"));
+            }
+        }
+    }
+    public event PropertyChangedEventHandler PropertyChanged;
+}
+'@
+    }
+}
+
+function ConvertTo-CreatorAppRowList {
+    param([AllowEmptyCollection()][object[]]$Rows)
+    Initialize-CreatorRowTypes
+    $list = New-Object 'System.Collections.Generic.List[CollectionCreatorAppRow]'
+    foreach ($r in @($Rows)) {
+        if ($null -eq $r) { continue }
+        $item = New-Object CollectionCreatorAppRow
+        $item.Selected = [bool]$r.Selected
+        $item.ArpDisplayName = [string]$r.ArpDisplayName
+        $item.AppName = [string]$r.AppName
+        $item.Version = [string]$r.Version
+        $item.ParsedVersion = $r.ParsedVersion
+        $item.Bitness = [string]$r.Bitness
+        $item.DeviceCount = [int]$r.DeviceCount
+        $list.Add($item)
+    }
+    return , $list
+}
+
+function ConvertTo-CreatorPlanRowList {
+    param([AllowEmptyCollection()][object[]]$Plans)
+    Initialize-CreatorRowTypes
+    $list = New-Object 'System.Collections.Generic.List[CollectionCreatorPlanRow]'
+    foreach ($p in @($Plans)) {
+        if ($null -eq $p) { continue }
+        $item = New-Object CollectionCreatorPlanRow
+        $item.Name = [string]$p.Name
+        $item.AppName = [string]$p.AppName
+        $item.Version = [string]$p.Version
+        $item.Bitness = [string]$p.Bitness
+        $item.Comparison = [string]$p.Comparison
+        $item.Mode = [string]$p.Mode
+        $item.VersionList = [string]$p.VersionList
+        $item.Versions = if ($p.PSObject.Properties['Versions'] -and $null -ne $p.Versions) { [string[]]@($p.Versions) } else { [string[]]@() }
+        $item.ArpDisplayNames = if ($p.PSObject.Properties['ArpDisplayNames'] -and $null -ne $p.ArpDisplayNames) { [string[]]@($p.ArpDisplayNames) } else { [string[]]@() }
+        $item.Wql = [string]$p.Wql
+        $item.Exists = [bool]$p.Exists
+        $item.MatchingApp = if ($p.PSObject.Properties['MatchingApp']) { [bool]$p.MatchingApp } else { $false }
+        $item.ApplicationName = if ($p.PSObject.Properties['ApplicationName'] -and $null -ne $p.ApplicationName) { [string]$p.ApplicationName } else { '' }
+        $item.Problem = if ($p.PSObject.Properties['Problem'] -and $null -ne $p.Problem) { [string]$p.Problem } else { '' }
+        $item.Status = [string]$p.Status
+        $list.Add($item)
+    }
+    return , $list
+}
+
+function Get-SelectAllHeaderState {
+    param([AllowEmptyCollection()][object[]]$VisibleRows)
+    $total = 0
+    $selected = 0
+    foreach ($r in @($VisibleRows)) {
+        if ($null -eq $r) { continue }
+        $total++
+        if ([bool]$r.Selected) { $selected++ }
+    }
+    if ($total -eq 0 -or $selected -eq 0) { return $false }
+    if ($selected -eq $total) { return $true }
+    return $null
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 $initialDrive = Get-DiscoveryDrive
@@ -1140,7 +1265,7 @@ foreach ($name in @(
         'BarProgress', 'TxtStatus', 'TxtSiteCode', 'TxtSqlServer', 'TxtDatabase', 'TxtProvider', 'TxtDiscoverFilter', 'BtnDiscover', 'BtnCancel',
         'RbAllVersions', 'RbPerVersion', 'CmbComparison', 'TxtLimiting', 'TxtFolder', 'TxtRefreshDays', 'ChkDryRun',
         'BtnPreview', 'BtnCreate', 'BtnRefreshRules', 'BtnExport', 'TxtAppPattern', 'TxtDeadlineTime', 'DpDeadline', 'BtnDeploy',
-        'BtnSelectAll', 'BtnSelectNone', 'TxtNameFilter', 'TxtVersionFilter', 'GridApps', 'GridPreview', 'TxtWqlPreview', 'TxtLog'
+        'BtnSelectAll', 'BtnSelectNone', 'ChkSelectAllHeader', 'TxtNameFilter', 'TxtVersionFilter', 'GridApps', 'GridPreview', 'TxtWqlPreview', 'TxtLog'
     )) {
     $ui[$name] = $window.FindName($name)
 }
@@ -1148,6 +1273,9 @@ foreach ($name in @(
 $script:discovered = @()
 $script:plans = @()
 $script:view = $null
+$script:nameFilterText = ''
+$script:versionFilterText = ''
+$script:updatingHeaderCheck = $false
 $script:work = $null
 $script:cancelledWork = New-Object System.Collections.ArrayList
 $script:logLock = New-Object object
@@ -1181,18 +1309,35 @@ function Get-SelectedRows {
     return @($script:discovered | Where-Object { $_.Selected })
 }
 
+function Update-SelectAllHeader {
+    if ($null -eq $ui['ChkSelectAllHeader']) { return }
+    $script:updatingHeaderCheck = $true
+    try {
+        $ui.ChkSelectAllHeader.IsChecked = Get-SelectAllHeaderState -VisibleRows @(Get-FilteredRows)
+    }
+    finally {
+        $script:updatingHeaderCheck = $false
+    }
+}
+
 function Update-GridFilter {
-    if ($null -eq $script:view) { return }
-    $nameFilter = $ui.TxtNameFilter.Text
-    $versionFilter = $ui.TxtVersionFilter.Text
+    $script:nameFilterText = [string]$ui.TxtNameFilter.Text
+    $script:versionFilterText = [string]$ui.TxtVersionFilter.Text
+    if ($null -eq $script:view) {
+        Update-SelectAllHeader
+        return
+    }
     $script:view.Filter = {
         param($item)
         if ($null -eq $item) { return $false }
-        $nameOk = [string]::IsNullOrWhiteSpace($nameFilter) -or ([string]$item.ArpDisplayName).IndexOf($nameFilter, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -or ([string]$item.AppName).IndexOf($nameFilter, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
-        $versionOk = [string]::IsNullOrWhiteSpace($versionFilter) -or ([string]$item.Version).IndexOf($versionFilter, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+        $nf = [string]$script:nameFilterText
+        $vf = [string]$script:versionFilterText
+        $nameOk = [string]::IsNullOrWhiteSpace($nf) -or ([string]$item.ArpDisplayName).IndexOf($nf, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -or ([string]$item.AppName).IndexOf($nf, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+        $versionOk = [string]::IsNullOrWhiteSpace($vf) -or ([string]$item.Version).IndexOf($vf, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
         return ($nameOk -and $versionOk)
     }
     $script:view.Refresh()
+    Update-SelectAllHeader
 }
 
 function Get-FilteredRows {
@@ -1202,9 +1347,11 @@ function Get-FilteredRows {
 
 function Show-Plans {
     param($Plans)
-    $script:plans = @($Plans)
+    $typedPlans = ConvertTo-CreatorPlanRowList -Plans @($Plans)
+    $script:plans = $typedPlans
     $ui.GridPreview.ItemsSource = $null
-    $ui.GridPreview.ItemsSource = $script:plans
+    foreach ($col in $ui.GridPreview.Columns) { $col.SortDirection = $null }
+    $ui.GridPreview.ItemsSource = [System.Windows.Data.CollectionViewSource]::GetDefaultView($script:plans)
     if ($script:plans.Count -gt 0) {
         $ui.GridPreview.SelectedIndex = 0
         $ui.TxtWqlPreview.Text = [string]$script:plans[0].Wql
@@ -1543,7 +1690,7 @@ function Start-UiWork {
         Stop-UiWork
     }
     if ($null -ne $script:work) {
-        Write-UiLog 'A run is already in progress.'
+        Write-UiLog ('Ignoring {0} click: {1} is already in progress (step: {2}).' -f $Job.Kind, $script:work.Job.Kind, $script:work.State.Step)
         return
     }
     if ([string]$Job.Kind -notin @('Prefill', 'Discover')) {
@@ -1674,7 +1821,15 @@ function Complete-UiWork {
                 Set-UiStatus -Text 'Ready.'
             }
             'Discover' {
-                $script:discovered = @($state.Result.Rows)
+                $ui.GridApps.ItemsSource = $null
+                foreach ($col in $ui.GridApps.Columns) { $col.SortDirection = $null }
+                $typedRows = ConvertTo-CreatorAppRowList -Rows @($state.Result.Rows)
+                foreach ($r in $typedRows) {
+                    $r.add_PropertyChanged({
+                            if (-not $script:updatingHeaderCheck) { Update-SelectAllHeader }
+                        })
+                }
+                $script:discovered = $typedRows
                 $script:view = [System.Windows.Data.CollectionViewSource]::GetDefaultView($script:discovered)
                 $ui.GridApps.ItemsSource = $script:view
                 Update-GridFilter
@@ -1777,12 +1932,36 @@ $ui.TxtNameFilter.Add_TextChanged({ Update-GridFilter })
 $ui.TxtVersionFilter.Add_TextChanged({ Update-GridFilter })
 
 $ui.BtnSelectAll.Add_Click({
-        foreach ($row in @(Get-FilteredRows)) { $row.Selected = $true }
-        $ui.GridApps.Items.Refresh()
+        $script:updatingHeaderCheck = $true
+        try {
+            foreach ($row in @(Get-FilteredRows)) { $row.Selected = $true }
+        }
+        finally {
+            $script:updatingHeaderCheck = $false
+        }
+        Update-SelectAllHeader
     })
 $ui.BtnSelectNone.Add_Click({
-        foreach ($row in @(Get-FilteredRows)) { $row.Selected = $false }
-        $ui.GridApps.Items.Refresh()
+        $script:updatingHeaderCheck = $true
+        try {
+            foreach ($row in @(Get-FilteredRows)) { $row.Selected = $false }
+        }
+        finally {
+            $script:updatingHeaderCheck = $false
+        }
+        Update-SelectAllHeader
+    })
+$ui.ChkSelectAllHeader.Add_Click({
+        if ($script:updatingHeaderCheck) { return }
+        $check = ([bool]$ui.ChkSelectAllHeader.IsChecked)
+        $script:updatingHeaderCheck = $true
+        try {
+            foreach ($row in @(Get-FilteredRows)) { $row.Selected = $check }
+        }
+        finally {
+            $script:updatingHeaderCheck = $false
+        }
+        Update-SelectAllHeader
     })
 
 $ui.BtnPreview.Add_Click({
@@ -1818,7 +1997,7 @@ $ui.BtnCreate.Add_Click({
             Provider = Get-ProviderName
             Plans = $script:plans
             LimitingCollectionName = $ui.TxtLimiting.Text.Trim()
-            CollectionFolderPath = $ui.TxtFolder.Text.Trim()
+            CollectionFolderPath = (ConvertTo-DeviceCollectionSubPath -Path $ui.TxtFolder.Text)
             RefreshDays = $days
             DryRun = [bool]$ui.ChkDryRun.IsChecked
         }

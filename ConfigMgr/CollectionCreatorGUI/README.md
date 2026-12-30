@@ -60,7 +60,7 @@ A collection that already exists is marked **Already exists** and is skipped.
 | Field | Default |
 |-------|---------|
 | Limiting collection | `All Systems`, the Step 1 default. Type the exact name of the device collection. The window never lists all collections. Create looks up only the name entered. |
-| Target folder | `DeviceCollection\Inventory\.NET Runtimes`, the Step 1 default |
+| Target folder | `Inventory\.NET Runtimes` (relative to the fixed `DeviceCollection\` root label) |
 | Refresh every (days) | 7 |
 
 Each collection is handled separately. A failure on one row is logged, and the other rows continue.
@@ -120,5 +120,5 @@ The saved console connection is read in this order:
 
 The SQL Server and database come from `Get-CMSiteRole -RoleName 'SMS SQL Server'` when the site drive is available, or from WMI `SMS_SCI_SiteDefinition` (`SQLServerName`, `SQLDatabaseName`). If the database is still blank, `CM_<site code>` is used.
 
-The target folder default is `DeviceCollection\Inventory\.NET Runtimes`. Paths are built as `"$($SiteCode):\DeviceCollection\..."`.
+The target folder box holds only the subpath under a fixed read-only `DeviceCollection\` label (default `Inventory\.NET Runtimes`), so the root cannot be deleted by accident. Pasted paths starting with `DeviceCollection\`, `Device Collections\`, or `<SiteCode>:\` are accepted and stripped automatically. Full paths are always built internally as `"$($SiteCode):\DeviceCollection\<subpath>"`.
 
