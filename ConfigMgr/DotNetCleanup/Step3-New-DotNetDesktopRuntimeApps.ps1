@@ -6,10 +6,12 @@
 .DESCRIPTION
     Reads catalog.json and cm-dotnet-targets.json written by step 2 and creates
     one application per version and bitness. Uses content already copied to the
-    ConfigMgr content share. Does not copy content, distribute content, or
-    deploy applications.
+    ConfigMgr content share. Distributes each application's content right after
+    creating it, to one distribution point or one distribution point group.
+    Does not copy content or deploy applications.
 
-    Existing applications are skipped without changes.
+    Existing applications are not changed, but their content is distributed if
+    it has not already been distributed to the specified target.
 
 .PARAMETER SiteCode
     ConfigMgr site code. Default: MCM
@@ -44,7 +46,18 @@
     Estimated runtime in minutes. Default: 15
 
 .PARAMETER MaximumRuntimeMins
-    Maximum allowed runtime in minutes. Default: 30
+    Maximum allowed runtime in minutes. Default: 15
+
+.PARAMETER DistributionPointName
+    Name of the one distribution point to receive the content, such as its FQDN.
+    Use either this parameter or -DistributionPointGroupName.
+
+.PARAMETER DistributionPointGroupName
+    Name of the one distribution point group to receive the content.
+    Use either this parameter or -DistributionPointName.
+
+.PARAMETER SkipDistribution
+    Create applications without distributing their content.
 
 .PARAMETER LogPath
     Optional log file. Under -WhatIf, logging is written to the console only.
@@ -53,7 +66,7 @@
     Shows DEBUG log lines on the console.
 
 .EXAMPLE
-    .\Step3-New-DotNetDesktopRuntimeApps.ps1 -SiteCode MCM -DestinationRoot C:\temp\dotnet -FileServerPath '\\fileserver\sccm$' -WhatIf
+    .\Step3-New-DotNetDesktopRuntimeApps.ps1 -SiteCode MCM -DestinationRoot C:\temp\dotnet -FileServerPath '\\fileserver\sccm$' -DistributionPointGroupName 'All DPs' -WhatIf
 #>
 
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
@@ -84,7 +97,16 @@ param(
     [int]$EstimatedRuntimeMins = 15,
 
     [ValidateRange(1, 1440)]
-    [int]$MaximumRuntimeMins = 30,
+    [int]$MaximumRuntimeMins = 15,
+
+    [AllowEmptyString()]
+    [string]$DistributionPointName = '',
+
+    [Alias('DPGroupName')]
+    [AllowEmptyString()]
+    [string]$DistributionPointGroupName = '',
+
+    [switch]$SkipDistribution,
 
     [string]$LogPath,
 
@@ -96,6 +118,8 @@ $ErrorActionPreference = 'Stop'
 
 $script:dtLogPath = $null
 $script:dtResults = New-Object 'System.Collections.Generic.List[object]'
+$script:dtDistributed = 0
+$script:dtAlreadyDistributed = 0
 $startLocation = Get-Location
 
 function Write-Log {
@@ -425,11 +449,66 @@ function New-RuntimeApplication {
     }
 }
 
+function Send-RuntimeContent {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$ApplicationName)
+
+    if ($SkipDistribution) { return 'content distribution skipped' }
+
+    if (-not [string]::IsNullOrWhiteSpace($DistributionPointGroupName)) {
+        $distributionTarget = "distribution point group '$DistributionPointGroupName'"
+    }
+    else {
+        $distributionTarget = "distribution point '$DistributionPointName'"
+    }
+
+    if (-not $PSCmdlet.ShouldProcess($ApplicationName, "Distribute content to $distributionTarget")) {
+        if ($WhatIfPreference) { return "would distribute content to $distributionTarget" }
+        return 'content distribution not confirmed'
+    }
+
+    try {
+        if (-not [string]::IsNullOrWhiteSpace($DistributionPointGroupName)) {
+            Start-CMContentDistribution -ApplicationName $ApplicationName -DistributionPointGroupName $DistributionPointGroupName -ErrorAction Stop | Out-Null
+        }
+        else {
+            Start-CMContentDistribution -ApplicationName $ApplicationName -DistributionPointName $DistributionPointName -ErrorAction Stop | Out-Null
+        }
+        $script:dtDistributed++
+        Write-Log "Content distribution         : initiated to $distributionTarget"
+        return "content distribution initiated to $distributionTarget"
+    }
+    catch {
+        if ($_.Exception.Message -match 'already been targeted|already distributed') {
+            $script:dtAlreadyDistributed++
+            Write-Log "Content distribution         : already targeted to $distributionTarget (treated as success)"
+            return "content already distributed to $distributionTarget"
+        }
+        throw "The application exists, but content distribution to $distributionTarget failed: $($_.Exception.Message). Rerun with the same distribution target to retry."
+    }
+}
+
 # --- Main ---
 $fatal = $false
 $preview = [bool]$WhatIfPreference
 
 try {
+    $hasDP = -not [string]::IsNullOrWhiteSpace($DistributionPointName)
+    $hasDPGroup = -not [string]::IsNullOrWhiteSpace($DistributionPointGroupName)
+    if ($hasDP -and $hasDPGroup) {
+        throw 'Specify only one distribution target: -DistributionPointName or -DistributionPointGroupName, not both.'
+    }
+    if ($SkipDistribution -and ($hasDP -or $hasDPGroup)) {
+        throw '-SkipDistribution cannot be combined with -DistributionPointName or -DistributionPointGroupName.'
+    }
+    if (-not $SkipDistribution -and -not $hasDP -and -not $hasDPGroup) {
+        throw 'No distribution target specified. Pass -DistributionPointGroupName or -DistributionPointName, or pass -SkipDistribution to create applications without distributing content.'
+    }
+    if ($EstimatedRuntimeMins -gt $MaximumRuntimeMins) {
+        throw "-EstimatedRuntimeMins ($EstimatedRuntimeMins) cannot be greater than -MaximumRuntimeMins ($MaximumRuntimeMins)."
+    }
+
     $DestinationRoot = Resolve-LocalPath -Path $DestinationRoot
     $explicitTargets = -not [string]::IsNullOrWhiteSpace($TargetsJsonPath)
     if ($explicitTargets) {
@@ -636,6 +715,17 @@ try {
                             $detail = 'Application already exists but has no deployment type; unchanged'
                             Write-Log "Existing application has no deployment type. Check it in ConfigMgr." -Level WARN
                         }
+                        if (-not $SkipDistribution) {
+                            if ($existing.Count -gt 1) {
+                                throw "More than one application is named '$($plan.AppName)'. Content was not distributed."
+                            }
+                            elseif ($deploymentTypes.Count -eq 0) {
+                                throw "Existing application '$($plan.AppName)' has no deployment type. Content was not distributed."
+                            }
+                            else {
+                                $detail += '; ' + (Send-RuntimeContent -ApplicationName $plan.AppName)
+                            }
+                        }
                         Add-RunResult -Name $plan.AppName -Status Skipped -Detail $detail
                         continue
                     }
@@ -657,10 +747,13 @@ try {
 
                 if ($PSCmdlet.ShouldProcess($plan.AppName, "Create ConfigMgr application on site $SiteCode")) {
                     New-RuntimeApplication -Plan $plan -ContentLocation $contentLocation
-                    Add-RunResult -Name $plan.AppName -Status Created -Detail $contentLocation
+                    Set-Location -Path ($SiteCode + ':') -ErrorAction Stop
+                    $distributionDetail = Send-RuntimeContent -ApplicationName $plan.AppName
+                    Add-RunResult -Name $plan.AppName -Status Created -Detail ($contentLocation + '; ' + $distributionDetail)
                 }
                 elseif ($preview) {
-                    Add-RunResult -Name $plan.AppName -Status WhatIf -Detail $contentLocation
+                    $distributionDetail = Send-RuntimeContent -ApplicationName $plan.AppName -WhatIf
+                    Add-RunResult -Name $plan.AppName -Status WhatIf -Detail ($contentLocation + '; ' + $distributionDetail)
                 }
                 else {
                     Write-Log "Creation not confirmed       : $($plan.AppName)" -Level WARN
@@ -699,7 +792,8 @@ finally {
         $counts[$status] = @($script:dtResults | Where-Object { $_.Status -eq $status }).Count
     }
     Write-Log ("Created: {0} | WhatIf: {1} | Skipped existing/unconfirmed: {2} | Ignored: {3} | Failed: {4}" -f $counts['Created'], $counts['WhatIf'], $counts['Skipped'], $counts['Ignored'], $counts['Failed'])
-    Write-Log "No content was distributed and no applications were deployed."
+    Write-Log ("Content distribution: {0} initiated | {1} already distributed" -f $script:dtDistributed, $script:dtAlreadyDistributed)
+    Write-Log "No applications were deployed."
     if ($fatal) { Write-Log "The run stopped because of a script error." -Level ERROR }
 }
 

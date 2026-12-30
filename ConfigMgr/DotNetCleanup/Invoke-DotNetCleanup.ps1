@@ -6,7 +6,7 @@
 .DESCRIPTION
     Step 1 creates a device collection for each installed Microsoft Windows Desktop Runtime.
     Step 2 downloads the matching Windows Desktop Runtime installers and writes catalog.json.
-    Step 3 creates one ConfigMgr application per staged version and bitness.
+    Step 3 creates one ConfigMgr application per staged version and bitness and distributes its content.
     Step 4 deploys selected applications as Required Uninstall deployments to the matching collections.
 
     Use -SkipStep1, -SkipStep2, -SkipStep3, or -SkipStep4 to skip a step.
@@ -35,7 +35,7 @@
     Removal JSON used by step 4. Default: <DestinationRoot>\dotnet-removal.json
 
 .EXAMPLE
-    .\Invoke-DotNetCleanup.ps1 -SiteCode MCM -SqlServer cm01 -DestinationRoot '\\server\share\dotnet' -FileServerPath '\\fileserver\sccm$' -WhatIf
+    .\Invoke-DotNetCleanup.ps1 -SiteCode MCM -SqlServer cm01 -DestinationRoot '\\server\share\dotnet' -FileServerPath '\\fileserver\sccm$' -DistributionPointGroupName 'All DPs' -WhatIf
 #>
 
 [CmdletBinding(SupportsShouldProcess)]
@@ -53,13 +53,19 @@ param(
     [string]$FileServerPath = '\\fileserver\sccm$',
     [string]$RemovalJsonPath,
     [AllowEmptyString()]
-    [string]$CollectionNamePrefix = 'SW - ',
+    [string]$CollectionNamePrefix = '',
     [switch]$KeepLatest,
     [switch]$DoNotKeepLatest,
     [switch]$AskKeepLatest,
     [int[]]$ProtectedMajorVersions = @(10, 11),
-    [switch]$DistributeContent,
+    [string]$DistributionPointName,
+    [Alias('DPGroupName')]
     [string]$DistributionPointGroupName,
+    [switch]$SkipDistribution,
+    [ValidateRange(1, 1440)]
+    [int]$EstimatedRuntimeMins = 15,
+    [ValidateRange(1, 1440)]
+    [int]$MaximumRuntimeMins = 15,
     [switch]$SkipDownload,
     [switch]$Overwrite,
     [switch]$SkipStep1,
@@ -110,6 +116,11 @@ function Get-StepArguments {
             if (-not [string]::IsNullOrWhiteSpace($TargetsJsonPath)) { $argsForStep['TargetsJsonPath'] = $TargetsJsonPath }
             $argsForStep['FileServerPath'] = $FileServerPath
             $argsForStep['MajorVersions'] = $MajorVersions
+            if (-not [string]::IsNullOrWhiteSpace($DistributionPointName)) { $argsForStep['DistributionPointName'] = $DistributionPointName }
+            if (-not [string]::IsNullOrWhiteSpace($DistributionPointGroupName)) { $argsForStep['DistributionPointGroupName'] = $DistributionPointGroupName }
+            if ($SkipDistribution) { $argsForStep['SkipDistribution'] = $true }
+            $argsForStep['EstimatedRuntimeMins'] = $EstimatedRuntimeMins
+            $argsForStep['MaximumRuntimeMins'] = $MaximumRuntimeMins
         }
         4 {
             $argsForStep['SiteCode'] = $SiteCode
@@ -121,12 +132,27 @@ function Get-StepArguments {
             if ($DoNotKeepLatest) { $argsForStep['DoNotKeepLatest'] = $true }
             if ($AskKeepLatest) { $argsForStep['AskKeepLatest'] = $true }
             $argsForStep['ProtectedMajorVersions'] = $ProtectedMajorVersions
-            if ($DistributeContent) { $argsForStep['DistributeContent'] = $true }
-            if (-not [string]::IsNullOrWhiteSpace($DistributionPointGroupName)) { $argsForStep['DistributionPointGroupName'] = $DistributionPointGroupName }
         }
     }
     if ($WhatIfPreference) { $argsForStep['WhatIf'] = $true }
     return $argsForStep
+}
+
+if (-not $SkipStep3) {
+    $hasDP = -not [string]::IsNullOrWhiteSpace($DistributionPointName)
+    $hasDPGroup = -not [string]::IsNullOrWhiteSpace($DistributionPointGroupName)
+    if ($hasDP -and $hasDPGroup) {
+        throw 'Specify only one distribution target: -DistributionPointName or -DistributionPointGroupName, not both.'
+    }
+    if ($SkipDistribution -and ($hasDP -or $hasDPGroup)) {
+        throw '-SkipDistribution cannot be combined with -DistributionPointName or -DistributionPointGroupName.'
+    }
+    if (-not $SkipDistribution -and -not $hasDP -and -not $hasDPGroup) {
+        throw 'No distribution target specified for step 3. Pass -DistributionPointGroupName or -DistributionPointName, or pass -SkipDistribution.'
+    }
+    if ($EstimatedRuntimeMins -gt $MaximumRuntimeMins) {
+        throw "-EstimatedRuntimeMins ($EstimatedRuntimeMins) cannot be greater than -MaximumRuntimeMins ($MaximumRuntimeMins)."
+    }
 }
 
 $failed = $false

@@ -10,8 +10,8 @@
     creates a Required Uninstall deployment to the device collection named
     "<CollectionNamePrefix><application name>".
 
-    Step 1 names collections "SW - <ARP display name>", so the default prefix is "SW - ".
-    If the collections were created without that prefix, pass -CollectionNamePrefix ''.
+    Step 1 names each collection exactly like the ARP display name and the application.
+    The default prefix is empty.
 
     Optional "keep latest" protection: the newest version of each protected major
     (default 10 and 11) for each bitness is never deployed for uninstall.
@@ -19,7 +19,6 @@
     "Keep latest version?".
 
     Existing deployments of the application to that collection are skipped and not changed.
-    Content is distributed only when -DistributeContent is specified.
     Nothing is deleted.
 
 .PARAMETER SiteCode
@@ -37,7 +36,7 @@
 
 .PARAMETER CollectionNamePrefix
     Text placed before the application name to form the collection name.
-    Default: 'SW - '
+    Default: ''
 
 .PARAMETER KeepLatest
     Protect the newest version of each protected major for each bitness.
@@ -51,12 +50,6 @@
 .PARAMETER ProtectedMajorVersions
     Major versions whose newest release per bitness is protected when keep latest is on.
     Default: 10, 11
-
-.PARAMETER DistributeContent
-    Distribute the application content to -DistributionPointGroupName before creating its deployment.
-
-.PARAMETER DistributionPointGroupName
-    Distribution point group used by -DistributeContent.
 
 .EXAMPLE
     .\Step4-Deploy-DotNetUninstall.ps1 -SiteCode MCM -DestinationRoot '\\server\share\dotnet' -WhatIf
@@ -79,7 +72,7 @@ param(
     [string]$RemovalJsonPath,
 
     [AllowEmptyString()]
-    [string]$CollectionNamePrefix = 'SW - ',
+    [string]$CollectionNamePrefix = '',
 
     [switch]$KeepLatest,
 
@@ -88,11 +81,7 @@ param(
     [switch]$AskKeepLatest,
 
     [ValidateNotNullOrEmpty()]
-    [int[]]$ProtectedMajorVersions = @(10, 11),
-
-    [switch]$DistributeContent,
-
-    [string]$DistributionPointGroupName
+    [int[]]$ProtectedMajorVersions = @(10, 11)
 )
 
 Set-StrictMode -Version Latest
@@ -239,10 +228,6 @@ try {
     if ($KeepLatest -and $DoNotKeepLatest) {
         throw '-KeepLatest and -DoNotKeepLatest cannot be used together.'
     }
-    if ($DistributeContent -and [string]::IsNullOrWhiteSpace($DistributionPointGroupName)) {
-        throw '-DistributeContent requires -DistributionPointGroupName.'
-    }
-
     if ([string]::IsNullOrWhiteSpace($RemovalJsonPath)) {
         $RemovalJsonPath = Join-WindowsPath -Root $DestinationRoot -Child 'dotnet-removal.json'
     }
@@ -370,21 +355,6 @@ try {
             $otherInstalls = @($otherDeployments | Where-Object { (Get-DeploymentActionText -Deployment $_) -eq 'Install' })
             if ($otherInstalls.Count -gt 0) {
                 Write-Warning ("'{0}' has {1} Install deployment(s) on other collections. Microsoft Learn says an existing deployment can reinstall the application." -f $app.Name, $otherInstalls.Count)
-            }
-
-            if ($DistributeContent) {
-                if ($PSCmdlet.ShouldProcess($app.Name, "Distribute content to distribution point group '$DistributionPointGroupName'")) {
-                    try {
-                        Start-CMContentDistribution -ApplicationName $app.Name -DistributionPointGroupName $DistributionPointGroupName -ErrorAction Stop
-                        Write-Host ('Content distribution   : started')
-                    }
-                    catch {
-                        if ($_.Exception.Message -match 'already been targeted|already distributed') {
-                            Write-Host ('Content distribution   : already targeted')
-                        }
-                        else { throw }
-                    }
-                }
             }
 
             if ($PSCmdlet.ShouldProcess("$($app.Name) -> $collectionName", "Create Required Uninstall deployment on site $SiteCode")) {

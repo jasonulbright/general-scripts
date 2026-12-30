@@ -6,7 +6,7 @@ Four steps that find the Microsoft Windows Desktop Runtime versions installed in
 |------|------|
 | [Step1-Create-DotNetCollections.ps1](Step1-Create-DotNetCollections.ps1) | Creates a device collection for each distinct runtime name in inventory. |
 | [Step2-Download-DotNetDesktopRuntimes.ps1](Step2-Download-DotNetDesktopRuntimes.ps1) | Finds the version and bitness of each runtime and downloads the installer. |
-| [Step3-New-DotNetDesktopRuntimeApps.ps1](Step3-New-DotNetDesktopRuntimeApps.ps1) | Creates one ConfigMgr application per staged version and bitness. |
+| [Step3-New-DotNetDesktopRuntimeApps.ps1](Step3-New-DotNetDesktopRuntimeApps.ps1) | Creates one ConfigMgr application per staged version and bitness and distributes its content. |
 | [Step4-Deploy-DotNetUninstall.ps1](Step4-Deploy-DotNetUninstall.ps1) | Deploys selected applications as Required Uninstall deployments to the matching collections. |
 | [Invoke-DotNetCleanup.ps1](Invoke-DotNetCleanup.ps1) | Runs steps 1 to 4 in order. Any step can be skipped. |
 | [dotnet-removal.sample.json](dotnet-removal.sample.json) | Sample removal list for step 4. Copy it to `dotnet-removal.json` and edit it. |
@@ -18,12 +18,12 @@ Steps 1 and 2 were audited and corrected. The corrections are listed at the end 
 The staged folder can live on a share instead of `C:\temp\dotnet`. Pass that folder as `-DestinationRoot`. Step 2 writes `catalog.json` and `cm-dotnet-targets.json` there. If the targets file is somewhere else, pass `-TargetsJsonPath`. Step 3 reads both files from `-DestinationRoot`, and `-TargetsJsonPath` if you give it. Step 4 reads `dotnet-removal.json` from `-DestinationRoot` unless you pass `-RemovalJsonPath`.
 
 ```powershell
-.\Invoke-DotNetCleanup.ps1 -SiteCode MCM -SqlServer cm01 -DestinationRoot '\\server\share\dotnet' -FileServerPath '\\fileserver\sccm$' -WhatIf
+.\Invoke-DotNetCleanup.ps1 -SiteCode MCM -SqlServer cm01 -DestinationRoot '\\server\share\dotnet' -FileServerPath '\\fileserver\sccm$' -DistributionPointGroupName 'All DPs' -WhatIf
 ```
 
 ## Step 1
 
-Creates `SW - <ARP display name>` for each distinct `ARPDisplayName` whose product name matches `-NameFilter`. Existing collections are skipped. The collections are moved to `-CollectionFolderPath`.
+Creates a collection named exactly `<ARP display name>` for each distinct `ARPDisplayName` whose product name matches `-NameFilter`, for example `Microsoft Windows Desktop Runtime - 10.0.12 (x64)`. Existing collections are skipped. The collections are moved to `-CollectionFolderPath`.
 
 | Parameter | Default |
 |-----------|---------|
@@ -35,7 +35,7 @@ Creates `SW - <ARP display name>` for each distinct `ARPDisplayName` whose produ
 | `-RefreshDays` | 7 |
 | `-NameFilter` | `Microsoft Windows Desktop Runtime - %` |
 
-The collections in the console may be under Device Collections > Applications > ARP > .NET, with limiting collection "Patching - All Workstations", and without the `SW - ` prefix. Pass `-CollectionFolderPath` and `-LimitingCollectionName` to match that. Step 4 has `-CollectionNamePrefix` for the prefix.
+The collections in the console may be under Device Collections > Applications > ARP > .NET, with limiting collection "Patching - All Workstations". Pass `-CollectionFolderPath` and `-LimitingCollectionName` to match that.
 
 ## Step 2
 
@@ -61,7 +61,11 @@ It writes:
 
 ## Step 3
 
-Creates one application per staged version and bitness, named `Microsoft Windows Desktop Runtime - <version> (<bitness>)`. It does not copy content, distribute content, or deploy. An application that already exists is skipped.
+Creates one application per staged version and bitness, named `Microsoft Windows Desktop Runtime - <version> (<bitness>)`, then distributes its content with [Start-CMContentDistribution](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/start-cmcontentdistribution?view=sccm-ps). Pass either `-DistributionPointGroupName` or `-DistributionPointName`. The script stops before making changes if neither is given, unless `-SkipDistribution` is used. It does not copy content or deploy.
+
+An existing application is not changed. Its content is still distributed to the specified target, so a rerun distributes content that an earlier run did not. If ConfigMgr reports that the content was already targeted or already distributed, the script treats that as success. If distribution fails for another reason, the application is reported as failed and the script exits with 1. An existing application without a deployment type is reported as failed and is not distributed, unless `-SkipDistribution` is used. `-WhatIf` does not distribute content.
+
+The deployment type uses App Packager's default content settings: `-ContentFallback $true` allows fallback to distribution points in the site default boundary group, and `-SlowNetworkDeploymentMode Download` downloads the content and runs it locally. The environment variables `APP_PACKAGER_DT_CONTENT_FALLBACK` (`Allow` or `Deny`) and `APP_PACKAGER_DT_SLOW_NETWORK_MODE` (`Download` or `DoNothing`) override these defaults, as in App Packager. The estimated runtime and the maximum allowed run time both default to 15 minutes. The estimated runtime cannot be greater than the maximum.
 
 Install command: `"windowsdesktop-runtime-<version>-win-<arch>.exe" /install /quiet /norestart`
 
@@ -82,7 +86,10 @@ Detection is a folder-exists check:
 | `-MajorVersions` | 5, 6, 7, 8, 9, 10 |
 | `-Comment` | empty |
 | `-EstimatedRuntimeMins` | 15 |
-| `-MaximumRuntimeMins` | 30 |
+| `-MaximumRuntimeMins` | 15 |
+| `-DistributionPointGroupName` | empty; alias `-DPGroupName` |
+| `-DistributionPointName` | empty |
+| `-SkipDistribution` | off |
 | `-LogPath` | empty |
 | `-VerboseLog` | off |
 
@@ -94,7 +101,7 @@ Reads the removal JSON and selects ConfigMgr applications whose names match `Mic
 
 Each rule can set `major`, `version`, and `bitness`. A rule matches when every field it sets matches. An application is selected when any include rule matches and no exclude rule matches. `include` must contain at least one rule.
 
-The collection name is `<CollectionNamePrefix>` plus the application name. The default prefix is `SW - `, which is what step 1 writes. If the collections have no prefix, pass `-CollectionNamePrefix ''`.
+The collection has the same name as the application, for example `Microsoft Windows Desktop Runtime - 10.0.12 (x64)`, which is what step 1 creates. The optional `-CollectionNamePrefix` is empty by default. Set it only for collections whose names start with a prefix.
 
 Keep latest:
 
@@ -109,7 +116,7 @@ The deployment is `-DeployAction Uninstall -DeployPurpose Required`, available n
 
 An existing deployment of that application to that collection is skipped and left unchanged. If that existing deployment is an Install deployment, the script warns, because Learn says an existing deployment can reinstall the application. The script does not delete deployments.
 
-Content is not distributed unless `-DistributeContent` is given with `-DistributionPointGroupName`. The uninstall command runs the installer from the application content, and the deployment type uses the default uninstall content setting, "Same as install content", so the content has to be on a distribution point.
+Step 4 only creates deployments. It neither distributes content nor checks distribution. Step 3 distributes the content.
 
 | Parameter | Default |
 |-----------|---------|
@@ -117,19 +124,17 @@ Content is not distributed unless `-DistributeContent` is given with `-Distribut
 | `-SqlServer` | empty; used only if the site drive does not exist |
 | `-DestinationRoot` | `C:\temp\dotnet` |
 | `-RemovalJsonPath` | `<DestinationRoot>\dotnet-removal.json` |
-| `-CollectionNamePrefix` | `SW - ` |
+| `-CollectionNamePrefix` | empty |
 | `-KeepLatest` | off |
 | `-DoNotKeepLatest` | off |
 | `-AskKeepLatest` | off |
 | `-ProtectedMajorVersions` | 10, 11 |
-| `-DistributeContent` | off |
-| `-DistributionPointGroupName` | empty |
 
 ## All-in-one runner
 
 `Invoke-DotNetCleanup.ps1` runs the four step scripts in this folder, in order, and stops if a step fails. Skip a step with `-SkipStep1`, `-SkipStep2`, `-SkipStep3`, or `-SkipStep4`. `-WhatIf` is passed to each step that runs.
 
-It accepts the shared parameters of the steps: `-SiteCode`, `-SqlServer`, `-DatabaseName`, `-LimitingCollectionName`, `-CollectionFolderPath`, `-RefreshDays`, `-NameFilter`, `-MajorVersions`, `-DestinationRoot`, `-TargetsJsonPath`, `-FileServerPath`, `-RemovalJsonPath`, `-CollectionNamePrefix`, `-KeepLatest`, `-DoNotKeepLatest`, `-AskKeepLatest`, `-ProtectedMajorVersions`, `-DistributeContent`, `-DistributionPointGroupName`, `-SkipDownload`, and `-Overwrite`.
+It accepts the shared parameters of the steps: `-SiteCode`, `-SqlServer`, `-DatabaseName`, `-LimitingCollectionName`, `-CollectionFolderPath`, `-RefreshDays`, `-NameFilter`, `-MajorVersions`, `-DestinationRoot`, `-TargetsJsonPath`, `-FileServerPath`, `-RemovalJsonPath`, `-CollectionNamePrefix`, `-KeepLatest`, `-DoNotKeepLatest`, `-AskKeepLatest`, `-ProtectedMajorVersions`, `-DistributionPointName`, `-DistributionPointGroupName`, `-SkipDistribution`, `-EstimatedRuntimeMins`, `-MaximumRuntimeMins`, `-SkipDownload`, and `-Overwrite`.
 
 ## Audit of steps 1 and 2
 

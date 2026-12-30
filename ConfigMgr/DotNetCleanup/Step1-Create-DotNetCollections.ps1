@@ -105,7 +105,7 @@ New-Item -Path $parent -Name $parts[$i] | Out-Null
 $schedule = New-CMSchedule -RecurInterval Days -RecurCount $RefreshDays
 
 foreach ($arpName in $runtimes) {
-$collectionName = "SW - $arpName"
+$collectionName = $arpName
 $escapedArpName = $arpName.Replace('"', '\"')
 
 $wqlQuery = @"

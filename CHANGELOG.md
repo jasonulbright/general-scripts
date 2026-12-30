@@ -8,6 +8,9 @@ All notable changes to General Scripts are documented in this file.
 - **ConfigMgr/DotNetCleanup/** -- four steps and a runner for Microsoft Windows Desktop Runtime cleanup. Step 1 creates a device collection for each installed runtime. Step 2 downloads the installers. Step 3 creates one application per version and bitness. Step 4 deploys selected applications as Required Uninstall deployments to the matching collections, with a removal JSON and an optional keep-latest protection for the newest .NET 10 and 11 releases of each bitness. Steps 1 and 2 were corrected after an audit.
 - **Dev/PSFuse/** -- an experiment. PSFuse combines a PowerShell pipeline into one compiled C# loop and runs the stock engine when it cannot. The folder has the source, 93 tests, the benchmark suite, 10 graphs and 7 example scripts.
 
+### Changed
+- **ConfigMgr/DotNetCleanup/** -- Step 1 now names each collection exactly like the application, without the `SW - ` prefix, and Step 4 matches that name by default. Step 3 distributes each application's content right after creating it, to one distribution point (`-DistributionPointName`) or one distribution point group (`-DistributionPointGroupName`), unless `-SkipDistribution` is used. The default maximum allowed run time is now 15 minutes; the estimated runtime remains 15 minutes. Step 4 no longer distributes content. The runner passes the new Step 3 parameters through.
+
 ## [1.0.25] - 2026-12-15
 
 ### Added
