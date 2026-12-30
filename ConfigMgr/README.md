@@ -10,6 +10,7 @@ Scripts for Microsoft Configuration Manager (ConfigMgr). Most scripts need the C
 | [`Baselines/`](Baselines/) | Builders for Configuration Items and Configuration Baselines, grouped by category (Compliance, Configuration, CVE-Remediation, Hardening, Maintenance). |
 | [`Client/`](Client/) | Scripts for clients: the self-service diagnostic and the management point reset. |
 | [`Collections/`](Collections/) | Creators for device collections. |
+| [`DotNetCleanup/`](DotNetCleanup/) | Four steps and a runner that create collections, download, package, and uninstall Microsoft Windows Desktop Runtime versions. |
 | [`Deployments/`](Deployments/) | Bulk scripts that deploy, distribute and remove applications. |
 | [`Inventory/`](Inventory/) | Inventory of connected scanners with ConfigMgr Run Scripts and CMPivot. |
 | [`OSD/`](OSD/) | WinPE prestart command for operating system deployment. |

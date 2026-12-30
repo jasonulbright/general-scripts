@@ -1,0 +1,16 @@
+{
+  "include": [
+    { "major": 5 },
+    { "major": 6 },
+    { "major": 7 },
+    { "major": 8 },
+    { "major": 9 },
+    { "major": 10 },
+    { "major": 11 },
+    { "version": "8.0.13", "bitness": "x64" }
+  ],
+  "exclude": [
+    { "version": "8.0.13", "bitness": "x86" },
+    { "major": 9, "bitness": "x86" }
+  ]
+}

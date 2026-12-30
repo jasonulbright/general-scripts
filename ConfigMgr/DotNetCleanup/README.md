@@ -1,0 +1,170 @@
+# DotNetCleanup
+
+Four steps that find the Microsoft Windows Desktop Runtime versions installed in ConfigMgr, download those installers, create one application per version and bitness, and deploy selected applications as uninstall deployments to the matching device collections.
+
+| File | Step |
+|------|------|
+| [Step1-Create-DotNetCollections.ps1](Step1-Create-DotNetCollections.ps1) | Creates a device collection for each distinct runtime name in inventory. |
+| [Step2-Download-DotNetDesktopRuntimes.ps1](Step2-Download-DotNetDesktopRuntimes.ps1) | Finds the version and bitness of each runtime and downloads the installer. |
+| [Step3-New-DotNetDesktopRuntimeApps.ps1](Step3-New-DotNetDesktopRuntimeApps.ps1) | Creates one ConfigMgr application per staged version and bitness. |
+| [Step4-Deploy-DotNetUninstall.ps1](Step4-Deploy-DotNetUninstall.ps1) | Deploys selected applications as Required Uninstall deployments to the matching collections. |
+| [Invoke-DotNetCleanup.ps1](Invoke-DotNetCleanup.ps1) | Runs steps 1 to 4 in order. Any step can be skipped. |
+| [dotnet-removal.sample.json](dotnet-removal.sample.json) | Sample removal list for step 4. Copy it to `dotnet-removal.json` and edit it. |
+
+Steps 1 and 2 were audited and corrected. The corrections are listed at the end of this file.
+
+## Running from a share
+
+The staged folder can live on a share instead of `C:\temp\dotnet`. Pass that folder as `-DestinationRoot`. Step 2 writes `catalog.json` and `cm-dotnet-targets.json` there. If the targets file is somewhere else, pass `-TargetsJsonPath`. Step 3 reads both files from `-DestinationRoot`, and `-TargetsJsonPath` if you give it. Step 4 reads `dotnet-removal.json` from `-DestinationRoot` unless you pass `-RemovalJsonPath`.
+
+```powershell
+.\Invoke-DotNetCleanup.ps1 -SiteCode MCM -SqlServer cm01 -DestinationRoot '\\server\share\dotnet' -FileServerPath '\\fileserver\sccm$' -WhatIf
+```
+
+## Step 1
+
+Creates `SW - <ARP display name>` for each distinct `ARPDisplayName` whose product name matches `-NameFilter`. Existing collections are skipped. The collections are moved to `-CollectionFolderPath`.
+
+| Parameter | Default |
+|-----------|---------|
+| `-SiteCode` | required |
+| `-SqlServer` | required |
+| `-DatabaseName` | `CM_DB` |
+| `-LimitingCollectionName` | `All Systems` |
+| `-CollectionFolderPath` | `Device Collections\Inventory\.NET Runtimes` |
+| `-RefreshDays` | 7 |
+| `-NameFilter` | `Microsoft Windows Desktop Runtime - %` |
+
+The collections in the console may be under Device Collections > Applications > ARP > .NET, with limiting collection "Patching - All Workstations", and without the `SW - ` prefix. Pass `-CollectionFolderPath` and `-LimitingCollectionName` to match that. Step 4 has `-CollectionNamePrefix` for the prefix.
+
+## Step 2
+
+Queries the same inventory names, keeps versions whose major is in `-MajorVersions`, and downloads each Windows Desktop Runtime installer into `<DestinationRoot>\<version>-<bitness>\windowsdesktop-runtime-<version>-win-<arch>.exe`.
+
+It writes:
+
+- `cm-dotnet-targets.json`: `Channel`, `Major`, `Version`, `Bitness`, `ARPDisplayName`
+- `catalog.json`: `Channel`, `Version`, `Bitness`, `FileName`, `SourceUrl`, `TargetPath`, `Downloaded`
+
+| Parameter | Default |
+|-----------|---------|
+| `-SqlServer` | required |
+| `-DatabaseName` | `CM_DB` |
+| `-NameFilter` | `Microsoft Windows Desktop Runtime - %` |
+| `-MajorVersions` | 5, 6, 7, 8, 9, 10 |
+| `-DestinationRoot` | `C:\temp\dotnet` |
+| `-TargetsJsonPath` | `<DestinationRoot>\cm-dotnet-targets.json` |
+| `-SkipDownload` | off |
+| `-Overwrite` | off |
+
+.NET 11 is not in the default major list. Add 11 to `-MajorVersions` to include it.
+
+## Step 3
+
+Creates one application per staged version and bitness, named `Microsoft Windows Desktop Runtime - <version> (<bitness>)`. It does not copy content, distribute content, or deploy. An application that already exists is skipped.
+
+Install command: `"windowsdesktop-runtime-<version>-win-<arch>.exe" /install /quiet /norestart`
+
+Uninstall command: `"windowsdesktop-runtime-<version>-win-<arch>.exe" /uninstall /quiet /norestart`
+
+Detection is a folder-exists check:
+
+- x64: `C:\Program Files\dotnet\shared\Microsoft.WindowsDesktop.App\<version>`, 64-bit
+- x86: `C:\Program Files (x86)\dotnet\shared\Microsoft.WindowsDesktop.App\<version>`, 32-bit
+
+| Parameter | Default |
+|-----------|---------|
+| `-SiteCode` | `MCM` |
+| `-SqlServer` | empty; used only if the site drive does not exist |
+| `-DestinationRoot` | `C:\temp\dotnet` |
+| `-TargetsJsonPath` | `<DestinationRoot>\cm-dotnet-targets.json` |
+| `-FileServerPath` | `\\fileserver\sccm$` |
+| `-MajorVersions` | 5, 6, 7, 8, 9, 10 |
+| `-Comment` | empty |
+| `-EstimatedRuntimeMins` | 15 |
+| `-MaximumRuntimeMins` | 30 |
+| `-LogPath` | empty |
+| `-VerboseLog` | off |
+
+`-FileServerPath` can be the folder that directly contains the `<version>-<bitness>` folders, or the file server root that contains `Applications\Microsoft\.NET Core\<version>-<bitness>`. If both contain those folders, the script stops.
+
+## Step 4
+
+Reads the removal JSON and selects ConfigMgr applications whose names match `Microsoft Windows Desktop Runtime - <version> (<bitness>)`.
+
+Each rule can set `major`, `version`, and `bitness`. A rule matches when every field it sets matches. An application is selected when any include rule matches and no exclude rule matches. `include` must contain at least one rule.
+
+The collection name is `<CollectionNamePrefix>` plus the application name. The default prefix is `SW - `, which is what step 1 writes. If the collections have no prefix, pass `-CollectionNamePrefix ''`.
+
+Keep latest:
+
+- `-KeepLatest` turns protection on.
+- `-DoNotKeepLatest` turns it off.
+- `-AskKeepLatest` asks `Keep latest version?` when neither of those is given.
+- If none of them is given, protection is off and the script does not ask.
+
+When protection is on, the newest application version of each major in `-ProtectedMajorVersions` (default 10 and 11), separately for x64 and x86, is not deployed for uninstall. "Newest" means the highest version among the matching applications in the site, not the newest release published by Microsoft.
+
+The deployment is `-DeployAction Uninstall -DeployPurpose Required`, available now, deadline now, local time. Microsoft Learn says that when the deployment action is Uninstall, the deployment purpose is automatically Required.
+
+An existing deployment of that application to that collection is skipped and left unchanged. If that existing deployment is an Install deployment, the script warns, because Learn says an existing deployment can reinstall the application. The script does not delete deployments.
+
+Content is not distributed unless `-DistributeContent` is given with `-DistributionPointGroupName`. The uninstall command runs the installer from the application content, and the deployment type uses the default uninstall content setting, "Same as install content", so the content has to be on a distribution point.
+
+| Parameter | Default |
+|-----------|---------|
+| `-SiteCode` | `MCM` |
+| `-SqlServer` | empty; used only if the site drive does not exist |
+| `-DestinationRoot` | `C:\temp\dotnet` |
+| `-RemovalJsonPath` | `<DestinationRoot>\dotnet-removal.json` |
+| `-CollectionNamePrefix` | `SW - ` |
+| `-KeepLatest` | off |
+| `-DoNotKeepLatest` | off |
+| `-AskKeepLatest` | off |
+| `-ProtectedMajorVersions` | 10, 11 |
+| `-DistributeContent` | off |
+| `-DistributionPointGroupName` | empty |
+
+## All-in-one runner
+
+`Invoke-DotNetCleanup.ps1` runs the four step scripts in this folder, in order, and stops if a step fails. Skip a step with `-SkipStep1`, `-SkipStep2`, `-SkipStep3`, or `-SkipStep4`. `-WhatIf` is passed to each step that runs.
+
+It accepts the shared parameters of the steps: `-SiteCode`, `-SqlServer`, `-DatabaseName`, `-LimitingCollectionName`, `-CollectionFolderPath`, `-RefreshDays`, `-NameFilter`, `-MajorVersions`, `-DestinationRoot`, `-TargetsJsonPath`, `-FileServerPath`, `-RemovalJsonPath`, `-CollectionNamePrefix`, `-KeepLatest`, `-DoNotKeepLatest`, `-AskKeepLatest`, `-ProtectedMajorVersions`, `-DistributeContent`, `-DistributionPointGroupName`, `-SkipDownload`, and `-Overwrite`.
+
+## Audit of steps 1 and 2
+
+The copies that were checked had line breaks inside statements and strings. Those breaks stopped step 2 from parsing, and they changed values in step 1.
+
+Step 1:
+
+- `#Requires -Modules ConfigurationManager` stopped the script before its own module import when the module was not already loaded. It now requires PowerShell 5.1 only, and the script still imports the module from the console path.
+- The folder path default was split across lines, so the name contained a line break. It is `Device Collections\Inventory\.NET Runtimes` again.
+- The SQL connection string was split in the middle of `Integrated Security`.
+- `Join-Path` for the ConfigurationManager module was split, so the module file name was not passed to `Join-Path`.
+- `-ErrorAction` on `Get-CMDeviceCollection` was split from `SilentlyContinue`.
+- Folder creation ignored `-WhatIf`. It now asks `ShouldProcess` first.
+- One failed collection stopped the rest. Each collection is now caught, and the script prints a summary.
+
+Step 2:
+
+- The script did not parse. A comment, two `Set-Content` commands, and the download URL were split across lines.
+- The SQL connection string was split in the middle of `Integrated Security`.
+- `Join-Path` for the version folder was split, so `-ChildPath` had no value.
+- The version pattern only accepted majors 5 through 10, so `-MajorVersions` could not include 11. The pattern now accepts any major, and `-MajorVersions` still decides which majors are kept. The default is still 5 through 10.
+- `-TargetsJsonPath` defaulted to `C:\temp\dotnet\cm-dotnet-targets.json` even when `-DestinationRoot` was a share. When it is not given, it is now `<DestinationRoot>\cm-dotnet-targets.json`.
+- Folder creation and the targets JSON were written even with `-WhatIf`. They now follow `ShouldProcess`.
+- Windows PowerShell 5.1 writes a one-item list as an object, not an array. The JSON files are now always arrays.
+
+Checked against Microsoft Learn:
+
+- [New-CMDeviceCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/new-cmdevicecollection?view=sccm-ps)
+- [Add-CMDeviceCollectionQueryMembershipRule](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/add-cmdevicecollectionquerymembershiprule?view=sccm-ps)
+- [New-CMSchedule](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/new-cmschedule?view=sccm-ps)
+- [Move-CMObject](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/move-cmobject?view=sccm-ps)
+- [Get-CMDeviceCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/get-cmdevicecollection?view=sccm-ps)
+- [New-CMApplicationDeployment](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/new-cmapplicationdeployment?view=sccm-ps)
+- [Uninstall applications](https://learn.microsoft.com/en-us/intune/configmgr/apps/deploy-use/uninstall-applications)
+- [Asset intelligence views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/asset-intelligence-views-configuration-manager), which lists `v_GS_INSTALLED_SOFTWARE`
+- [SMS_InstalledSoftware](https://learn.microsoft.com/en-us/intune/configmgr/develop/reference/core/clients/client-classes/sms_installedsoftware-client-wmi-class), which lists `ARPDisplayName`
+
+The scripts were not run against a ConfigMgr site or Windows PowerShell 5.1.
