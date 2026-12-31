@@ -129,7 +129,7 @@
                     <DataGridTextColumn Header="ID" Binding="{Binding CollectionID}" IsReadOnly="True" Width="85" />
                     <DataGridTextColumn Header="Type" Binding="{Binding CollectionType}" IsReadOnly="True" Width="62" />
                     <DataGridTextColumn Header="Folder" Binding="{Binding FolderPath}" IsReadOnly="True" Width="170" />
-                    <DataGridTextColumn Header="Members" Binding="{Binding MemberCount}" IsReadOnly="True" Width="70" />
+                    <DataGridTextColumn Header="Members" Binding="{Binding MemberCountText}" SortMemberPath="MemberCount" IsReadOnly="True" Width="70" />
                     <DataGridTextColumn Header="Refresh" Binding="{Binding RefreshTypeText}" IsReadOnly="True" Width="118" />
                     <DataGridTextColumn Header="Last Refresh" Binding="{Binding LastRefreshTime}" IsReadOnly="True" Width="130" />
                     <DataGridTextColumn Header="Last Change" Binding="{Binding LastChangeTime}" IsReadOnly="True" Width="130" />

@@ -30,7 +30,7 @@ When the SQL connection opens, the tool checks `sys.objects` and `sys.columns` f
 | Data | SQL source(s) | Microsoft Learn documentation | If unavailable or the query fails |
 |---|---|---|---|
 | Limiting collection, built-in collections, last change and last refresh | Primary: `v_Collections` (`CollectionID`, `CollectionName`, `LimitToCollectionID`, `IsBuiltIn`, `LastChangeTime`, `LastRefreshRequest`) | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Falls back to documented `v_Collection`; stops if neither collection view can be read |
-| Collection type, member count and refresh type | `v_Collection` (`CollectionType`, `MemberCount`, `RefreshType`, `LastMemberChangeTime`, `CollID`) | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Uses corresponding columns from `v_Collections` if present; otherwise stops to avoid incorrect audit flags |
+| Collection type, member count and refresh type | `v_Collection` (`CollectionType`, `MemberCount`, `RefreshType`, `LastMemberChangeTime`, `CollID`) | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) Uses corresponding columns from `v_Collections` if present; collections still missing data are marked Unknown and blocked from deletion; stops only if no collection has the value
 | Collection settings | `v_CollectionSettings` (all non-binary columns found, joined by `CollectionID`) | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Logs a warning; settings pane shows only collection times and built-in status |
 | Maintenance windows | `v_ServiceWindow` | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Logs a warning and adds a warning to the delete plan |
 | Query rules | `v_CollectionRuleQuery` | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Logs a warning; Query Rules pane stays empty |
@@ -40,6 +40,15 @@ When the SQL connection opens, the tool checks `sys.objects` and `sys.columns` f
 | Admin scope fallback | `vRBAC_Permissions` | **Undocumented** | Used only if the documented admin scope views fail |
 | Include membership rules and exclude membership rules | First: `vSMS_CollectionDependencies`; second: `Collection_Rules` table | **Undocumented** | Uses whichever exists and can be read; if neither can be read, shows only limiting collection relationships and blocks deletion |
 | Console folder paths | `vSMS_Folders` + `vFolderMembers` (`ObjectType` `5000` Device, `5001` User) | **Undocumented** | Logs a warning; Folder column stays blank |
+
+Microsoft Learn's [Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager) page says `v_Collections` can be joined by `CollectionID`, but does not specify whether that column is numeric. The tool detects the key from the returned values and logs the join:
+
+- If `v_Collections.CollectionID` is numeric, it matches `v_Collections.SiteID` to `v_Collection.CollectionID`, and `v_Collections.CollectionID` to `v_Collection.CollID`. Community queries use `v_Collections.SiteID` as the string collection ID, such as `MCM00012` ([SCCM PowerShell](https://sccmpowershell.com/sql-all-collections-with-deployment-count)).
+- Otherwise, it matches `v_Collections.CollectionID` to `v_Collection.CollectionID`.
+
+The grid always shows the string collection ID. `LimitToCollectionID` is normally the string ID ([example](https://sccmnotes.wordpress.com/2017/08/25/finding-all-collections-that-are-ultimately-limited-by-a-collection/)); numeric values are converted through the internal-to-string collection index.
+
+If a collection is missing its member count, collection type, or limiting collection data, the affected flags show **Unknown**, the log prints one summary line, and the delete plan blocks that collection. A null limiting collection value in a column that was read is valid for a root collection. The audit stops only if no collection has a usable value for one of these fields; the error lists the views and columns found.
 
 Built-in collections are those with `v_Collections.IsBuiltIn` set. Collection IDs starting with `SMS` are also protected as a secondary check. If `LastChangeTime` is not available, the last-change column uses a modification-time column from `v_CollectionSettings` when one exists.
 

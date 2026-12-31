@@ -331,6 +331,7 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION
         $schema[$name] = [pscustomobject]@{
             Exists = $false
             Columns = (New-Object 'System.Collections.Generic.List[string]')
+            Types = @{}
         }
     }
     foreach ($row in $result.Rows) {
@@ -341,6 +342,7 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION
         $type = Get-AuditorText $row 'DataType'
         if ($column -and $type -notin @('binary', 'varbinary', 'image', 'timestamp', 'rowversion')) {
             $schema[$object].Columns.Add($column)
+            $schema[$object].Types[$column] = $type
         }
     }
     $undocumented = @('Collection_Rules', 'vSMS_CollectionDependencies', 'vSMS_Folders', 'vFolderMembers', 'vRBAC_Permissions')
@@ -481,19 +483,100 @@ function Read-AuditCollections {
         throw 'Neither v_Collections nor v_Collection could be read.'
     }
 
-    $byId = [ordered]@{}
-    $primaryById = @{}
+    $supplementById = @{}
+    $supplementByInternal = @{}
+    foreach ($s in $supplement) {
+        if ($null -eq $s) { continue }
+        $id = Get-AuditorText $s 'CollectionID'
+        if (-not $id) { continue }
+        $supplementById[$id] = $s
+        $internal = Get-AuditorText $s 'CollID'
+        if ($internal) { $supplementByInternal[$internal] = $s }
+    }
+
+    $numericPrimary = 0
     foreach ($p in $primary) {
         $id = Get-AuditorText $p 'CollectionID'
-        if ($id) { $primaryById[$id] = $p; $byId[$id] = $true }
+        if (-not $id) { continue }
+        if ($id -match '^\d+$') { $numericPrimary++ }
     }
-    $supplementById = @{}
+    $hasSiteId = [bool](Get-AuditorColumn -View 'v_Collections' -Candidates @('SiteID'))
+    $internalMode = ($numericPrimary -gt 0 -and ($hasSiteId -or $supplementByInternal.Count -gt 0))
+
+    $byId = [ordered]@{}
+    $primaryById = @{}
+    $internalById = @{}
+    $conflicts = @{}
+    $siteMatches = 0
+    $internalMatches = 0
+    $directMatches = 0
+
+    foreach ($p in $primary) {
+        if ($null -eq $p) { continue }
+        $key = Get-AuditorText $p 'CollectionID'
+        if (-not $key) { continue }
+        $id = $key
+        if ($internalMode -and $key -match '^\d+$') {
+            $site = Get-AuditorText $p 'SiteID'
+            $bySite = $null
+            $byInternal = $null
+            if ($site -and $supplementById.ContainsKey($site)) { $bySite = $supplementById[$site] }
+            if ($supplementByInternal.ContainsKey($key)) { $byInternal = $supplementByInternal[$key] }
+
+            if ($site -and $site -notmatch '^\d+$') {
+                $id = $site
+                if ($null -ne $bySite) { $siteMatches++ }
+                elseif ($null -ne $byInternal) {
+                    # Do not merge two collections whose identifiers disagree.
+                    $conflicts[$id] = $true
+                }
+                if ($null -ne $bySite -and $null -ne $byInternal -and
+                    (Get-AuditorText $bySite 'CollectionID') -ne (Get-AuditorText $byInternal 'CollectionID')) {
+                    $conflicts[$id] = $true
+                }
+            }
+            elseif ($null -ne $byInternal) {
+                $id = Get-AuditorText $byInternal 'CollectionID'
+                $internalMatches++
+            }
+            else {
+                $conflicts[$id] = $true
+            }
+            $internalById[$id] = $key
+        }
+        elseif ($supplementById.ContainsKey($id)) {
+            $directMatches++
+        }
+
+        if ($primaryById.ContainsKey($id)) { $conflicts[$id] = $true }
+        else {
+            $primaryById[$id] = $p
+            $byId[$id] = $true
+        }
+    }
     foreach ($s in $supplement) {
         $id = Get-AuditorText $s 'CollectionID'
-        if ($id) {
-            $supplementById[$id] = $s
-            if (-not $byId.Contains($id)) { $byId[$id] = $true }
+        if ($id -and -not $byId.Contains($id)) { $byId[$id] = $true }
+    }
+
+    if ($primaryOk -and $supplementOk) {
+        if ($internalMode) {
+            Write-AuditorLog ('Collection join: v_Collections.CollectionID is numeric. Used v_Collections.SiteID = v_Collection.CollectionID ({0} matches) and v_Collections.CollectionID = v_Collection.CollID ({1} internal-only matches).' -f $siteMatches, $internalMatches)
         }
+        else {
+            Write-AuditorLog ('Collection join: v_Collections.CollectionID = v_Collection.CollectionID ({0} matches).' -f $directMatches)
+        }
+        $unmatched = @($byId.Keys | Where-Object { -not $primaryById.ContainsKey($_) -or -not $supplementById.ContainsKey($_) })
+        if ($unmatched.Count -gt 0) {
+            Write-AuditorLog ('Collection join left {0} collection(s) present in only one view. Samples: {1}.' -f $unmatched.Count, (@($unmatched | Select-Object -First 5) -join ', '))
+        }
+    }
+    elseif ($primaryOk) {
+        if ($internalMode) { Write-AuditorLog 'Collection join: only v_Collections was read; using v_Collections.SiteID as the string CollectionID.' }
+        else { Write-AuditorLog 'Collection join: only v_Collections was read; using v_Collections.CollectionID.' }
+    }
+    else {
+        Write-AuditorLog 'Collection join: only v_Collection was read; using v_Collection.CollectionID.'
     }
 
     $rows = New-Object 'System.Collections.Generic.List[object]'
@@ -518,18 +601,23 @@ function Read-AuditCollections {
         if ($null -eq $refresh) { $refresh = Get-AuditorRowValue $p 'LastRefreshTime' }
         if ($null -eq $refresh) { $refresh = Get-AuditorRowValue $s 'LastRefreshTime' }
 
-        $missing = @()
-        foreach ($field in @('MemberCount', 'CollectionType', 'LimitToCollectionID')) {
-            if (($null -eq $p -or -not $p.ContainsKey($field)) -and ($null -eq $s -or -not $s.ContainsKey($field))) { $missing += $field }
-        }
-        if ($missing.Count -gt 0) {
-            throw ('Cannot read {0} for collection {1}. The audit was stopped because missing values would produce incorrect audit flags.' -f ($missing -join ', '), $id)
-        }
+        $missing = New-Object 'System.Collections.Generic.List[string]'
+        if ($conflicts.ContainsKey($id)) { $missing.Add('CollectionID') }
+        if ([string]::IsNullOrWhiteSpace((Get-AuditorText $values 'MemberCount'))) { $missing.Add('MemberCount') }
+        if ([string]::IsNullOrWhiteSpace((Get-AuditorText $values 'CollectionType'))) { $missing.Add('CollectionType') }
+        $hasLimit = (($null -ne $p -and $p.ContainsKey('LimitToCollectionID')) -or ($null -ne $s -and $s.ContainsKey('LimitToCollectionID')))
+        if (-not $hasLimit) { $missing.Add('LimitToCollectionID') }
+
+        $internalId = if ($internalById.ContainsKey($id)) { [string]$internalById[$id] } else { '' }
+        $collId = Get-AuditorText $s 'CollID'
+        if (-not $collId) { $collId = Get-AuditorText $p 'CollID' }
+        if (-not $collId) { $collId = $internalId }
+
         $rows.Add([pscustomobject]@{
                 CollectionID = [string]$id
                 Name = Get-AuditorText $values 'Name'
                 CollectionTypeCode = Get-AuditorInt $values 'CollectionType'
-                MemberCount = Get-AuditorInt $values 'MemberCount'
+                MemberCount = $(if ($missing.Contains('MemberCount')) { $null } else { Get-AuditorInt $values 'MemberCount' })
                 RefreshTypeCode = Get-AuditorInt $values 'RefreshType'
                 LastMemberChangeTime = $values['LastMemberChangeTime']
                 LastChangeTime = $values['LastChangeTime']
@@ -537,17 +625,90 @@ function Read-AuditCollections {
                 LimitToCollectionID = Get-AuditorText $values 'LimitToCollectionID'
                 LimitToCollectionName = Get-AuditorText $values 'LimitToCollectionName'
                 IsBuiltInValue = $values['IsBuiltIn']
-                CollID = Get-AuditorText $values 'CollID'
+                CollID = $collId
+                InternalCollectionID = $internalId
                 SiteID = Get-AuditorText $p 'SiteID'
+                UsesInternalKey = $internalMode
+                UnknownFields = $missing
             })
     }
 
     $names = @{}
-    foreach ($r in $rows) { $names[$r.CollectionID] = $r.Name }
+    $internalIndex = @{}
     foreach ($r in $rows) {
+        if ($r.InternalCollectionID) { $internalIndex[$r.InternalCollectionID] = $r.CollectionID }
+    }
+    foreach ($r in $rows) {
+        if ($r.CollID -and -not $internalIndex.ContainsKey($r.CollID)) { $internalIndex[$r.CollID] = $r.CollectionID }
+    }
+    foreach ($r in $rows) { $names[$r.CollectionID] = $r.Name }
+
+    $numericLimits = 0
+    $stringLimits = 0
+    foreach ($r in $rows) {
+        $limit = [string]$r.LimitToCollectionID
+        if ($limit -and $limit -match '^\d+$' -and -not $names.ContainsKey($limit)) {
+            $numericLimits++
+            if ($internalIndex.ContainsKey($limit)) {
+                $r.LimitToCollectionID = [string]$internalIndex[$limit]
+            }
+            else {
+                $fallbackLimit = ''
+                if ($supplementById.ContainsKey($r.CollectionID)) {
+                    $fallbackLimit = Get-AuditorText $supplementById[$r.CollectionID] 'LimitToCollectionID'
+                }
+                if ($fallbackLimit -and $names.ContainsKey($fallbackLimit)) {
+                    $r.LimitToCollectionID = $fallbackLimit
+                }
+                else {
+                    # Keep the original value for diagnosis, but mark the limiting collection unknown.
+                    if (-not $r.UnknownFields.Contains('LimitToCollectionID')) { $r.UnknownFields.Add('LimitToCollectionID') }
+                }
+            }
+        }
+        elseif ($limit) { $stringLimits++ }
+
         if ($r.LimitToCollectionID -and $names.ContainsKey($r.LimitToCollectionID)) {
             $r.LimitToCollectionName = [string]$names[$r.LimitToCollectionID]
         }
+    }
+    if (($numericLimits + $stringLimits) -gt 0) {
+        Write-AuditorLog ('Limiting collection identifiers: {0} string CollectionID value(s), {1} numeric value(s) checked against the internal-to-string index.' -f $stringLimits, $numericLimits)
+    }
+
+    $counts = [ordered]@{ CollectionID = 0; MemberCount = 0; CollectionType = 0; LimitToCollectionID = 0 }
+    $affected = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($r in $rows) {
+        foreach ($field in $r.UnknownFields) { $counts[$field] = [int]$counts[$field] + 1 }
+        if ($r.UnknownFields.Count -gt 0) { $affected.Add($r.CollectionID) }
+        $r.UnknownFields = [string](@($r.UnknownFields.ToArray()) -join ', ')
+    }
+
+    if ($rows.Count -gt 0) {
+        $absent = @('MemberCount', 'CollectionType', 'LimitToCollectionID' | Where-Object { $counts[$_] -eq $rows.Count })
+        if ($absent.Count -gt 0) {
+            $found = New-Object 'System.Collections.Generic.List[string]'
+            foreach ($view in @('v_Collections', 'v_Collection')) {
+                $readOk = if ($view -eq 'v_Collections') { $primaryOk } else { $supplementOk }
+                if (Test-AuditorObject -Name $view) {
+                    $cols = New-Object 'System.Collections.Generic.List[string]'
+                    $types = Get-AuditorRowValue -Row $script:auditorSchema[$view] -Name 'Types'
+                    foreach ($column in $script:auditorSchema[$view].Columns) {
+                        if ($null -ne $types -and $types.ContainsKey($column) -and $types[$column]) {
+                            $cols.Add(('{0} ({1})' -f $column, $types[$column]))
+                        }
+                        else { $cols.Add([string]$column) }
+                    }
+                    $state = if ($readOk) { 'read' } else { 'could not be read' }
+                    $found.Add(('{0} [{1}]: {2}' -f $view, $state, ($cols -join ', ')))
+                }
+                else { $found.Add(('{0}: not found or not visible to this account' -f $view)) }
+            }
+            throw ('No collection has a usable value for {0}. The audit was stopped. Views and columns found: {1}.' -f ($absent -join ', '), ($found -join '; '))
+        }
+    }
+    if ($affected.Count -gt 0) {
+        Write-AuditorLog ('WARNING: Missing or unresolved collection data for {0} of {1} collection(s): MemberCount={2}, CollectionType={3}, LimitToCollectionID={4}, CollectionID={5}. Samples: {6}. Affected flags are Unknown and deletion of these collections is blocked.' -f $affected.Count, $rows.Count, $counts['MemberCount'], $counts['CollectionType'], $counts['LimitToCollectionID'], $counts['CollectionID'], (@($affected | Select-Object -First 5) -join ', '))
     }
     return @($rows | Sort-Object -Property Name)
 }
@@ -555,7 +716,7 @@ function Read-AuditCollections {
 function Get-AuditorCollectionIndex {
     param(
         [AllowEmptyCollection()][object[]]$Collections,
-        [string[]]$AlternateFields = @('CollID', 'SiteID')
+        [string[]]$AlternateFields = @('CollID', 'InternalCollectionID', 'SiteID')
     )
     $index = @{}
     # Alternate internal identifiers first; actual CollectionID values take precedence.
@@ -574,7 +735,7 @@ function Read-AuditDependencies {
         [Parameter(Mandatory)]$Connection,
         [AllowEmptyCollection()][object[]]$Collections = @()
     )
-    $index = Get-AuditorCollectionIndex -Collections $Collections -AlternateFields @('CollID')
+    $index = Get-AuditorCollectionIndex -Collections $Collections -AlternateFields @('CollID', 'InternalCollectionID')
     foreach ($source in @('vSMS_CollectionDependencies', 'Collection_Rules')) {
         if (-not (Test-AuditorObject -Name $source)) {
             Write-AuditorLog ('{0} (undocumented) is not available for include and exclude membership rules.' -f $source)
@@ -689,9 +850,13 @@ function Read-AuditAdminAssignments {
         [Parameter(Mandatory)]$Connection,
         [AllowEmptyCollection()][object[]]$Collections = @()
     )
-    $adminAlternate = @('CollID')
+    $adminAlternate = @('CollID', 'InternalCollectionID')
     foreach ($c in $Collections) {
-        if (Get-AuditorText $c 'SiteID') { $adminAlternate = @('SiteID'); break }
+        if ([bool](Get-AuditorRowValue -Row $c -Name 'UsesInternalKey')) {
+            # Here SiteID is the string collection ID; permissions refer to the internal numeric key.
+            break
+        }
+        if (Get-AuditorText $c 'SiteID') { $adminAlternate = @('SiteID', 'CollID'); break }
     }
     $index = Get-AuditorCollectionIndex -Collections $Collections -AlternateFields $adminAlternate
     $admins = @{}
@@ -1092,12 +1257,20 @@ function New-CollectionAuditData {
     $rows = New-Object 'System.Collections.Generic.List[object]'
     $incrementalTotal = 0
     $orphanedTotal = 0
+    $unknownLimits = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($c in $Collections) {
+        if (@((Get-AuditorText $c 'UnknownFields') -split ', ') -contains 'LimitToCollectionID') {
+            $unknownLimits.Add([string]$c.CollectionID)
+        }
+    }
 
     foreach ($c in $Collections) {
         $id = [string]$c.CollectionID
         $builtInValue = Get-AuditorRowValue -Row $c -Name 'IsBuiltInValue'
         $isBuiltIn = ($null -ne $builtInValue -and [bool]$builtInValue) -or $id.StartsWith('SMS', [System.StringComparison]::OrdinalIgnoreCase)
-        $isEmpty = ([int]$c.MemberCount -eq 0)
+        $unknownText = Get-AuditorText $c 'UnknownFields'
+        $unknown = @($unknownText -split ', ' | Where-Object { $_ })
+        $isEmpty = (($unknown -notcontains 'MemberCount') -and ([int]$c.MemberCount -eq 0))
         $isIncremental = ([int]$c.RefreshTypeCode -in @(4, 6))
         if ($isIncremental) { $incrementalTotal++ }
 
@@ -1113,7 +1286,11 @@ function New-CollectionAuditData {
         $noDeployments = ($deployCount -eq 0)
         $noDependents = ($depCount -eq 0)
         $noAdminRefs = ($adminCount -eq 0)
-        $looksOrphaned = (-not $isBuiltIn -and $isEmpty -and $noDeployments -and $noDependents)
+        $looksOrphaned = (-not $isBuiltIn -and $isEmpty -and $noDeployments -and $noDependents -and $unknown.Count -eq 0)
+        if ($unknownLimits.Count -gt 0 -and $depCount -eq 0) {
+            $looksOrphaned = $false
+            $noDependents = $false
+        }
         if ($looksOrphaned) { $orphanedTotal++ }
 
         $flags = New-Object 'System.Collections.Generic.List[string]'
@@ -1124,6 +1301,17 @@ function New-CollectionAuditData {
         if ($noDeployments) { $flags.Add('NoDeploys') }
         if ($noDependents) { $flags.Add('NotReferenced') }
         if ($noAdminRefs) { $flags.Add('NoAdmins') }
+        if ($unknown -contains 'MemberCount') {
+            $flags.Add('Unknown (Empty)')
+            $flags.Add('Unknown (Orphaned)')
+        }
+        if ($unknown -contains 'CollectionType') { $flags.Add('Unknown (Type)') }
+        if ($unknown -contains 'CollectionID') { $flags.Add('Unknown (CollectionID)') }
+        if ($unknown -contains 'LimitToCollectionID') { $flags.Add('Unknown (Limiting collection)') }
+        if ($unknownLimits.Count -gt 0 -and $depCount -eq 0) {
+            $flags.Add('Unknown (References)')
+            if ($unknown -notcontains 'MemberCount') { $flags.Add('Unknown (Orphaned)') }
+        }
 
         $lastChange = Format-AuditTimestamp -Value (Get-AuditorRowValue -Row $c -Name 'LastChangeTime')
         if (-not $lastChange -and $SettingsMap.ContainsKey($id)) {
@@ -1149,16 +1337,18 @@ function New-CollectionAuditData {
         }
         else { '' }
 
+        if ($unknown -contains 'LimitToCollectionID') { $limitText = 'Unknown' }
         $folder = if ($FolderMap.ContainsKey($id)) { Format-CollectionFolderPath -Path ([string]$FolderMap[$id]) } else { '' }
 
         $rows.Add([pscustomobject]@{
                 Selected = $false
                 CollectionID = $id
                 Name = [string]$c.Name
-                CollectionType = ConvertTo-CollectionTypeText -CollectionType ([int]$c.CollectionTypeCode)
+                CollectionType = $(if ($unknown -contains 'CollectionType') { 'Unknown' } else { ConvertTo-CollectionTypeText -CollectionType ([int]$c.CollectionTypeCode) })
+                UnknownFields = $unknownText
                 CollectionTypeCode = [int]$c.CollectionTypeCode
                 FolderPath = $folder
-                MemberCount = [int]$c.MemberCount
+                MemberCount = $(if ($unknown -contains 'MemberCount') { $null } else { [int]$c.MemberCount })
                 RefreshTypeCode = [int]$c.RefreshTypeCode
                 RefreshTypeText = ConvertTo-RefreshTypeText -RefreshType ([int]$c.RefreshTypeCode)
                 LastActivityTime = $lastActivity
@@ -1204,6 +1394,7 @@ function New-CollectionAuditData {
         EffectiveDependencies = $effectiveDeps.ToArray()
         IncrementalCount = $incrementalTotal
         OrphanedCount = $orphanedTotal
+        UnknownLimitingCollections = $unknownLimits.ToArray()
     }
 }
 
@@ -1253,6 +1444,8 @@ function Read-FullCollectionAudit {
     if (-not $settings.Available) { $warnings.Add('Collection settings unavailable') }
     if (-not $queries.Available) { $warnings.Add('Query rules unavailable') }
     if (-not $folders.Available) { $warnings.Add('Folders unavailable') }
+    $unknownCount = @($audit.Rows | Where-Object { Get-AuditorText $_ 'UnknownFields' }).Count
+    if ($unknownCount -gt 0) { $warnings.Add(('{0} collection(s) have unknown data' -f $unknownCount)) }
     $audit | Add-Member -NotePropertyName Warnings -NotePropertyValue ($warnings -join ', ') -Force
     $audit | Add-Member -NotePropertyName MembershipRulesAvailable -NotePropertyValue ([bool]$deps.Available) -Force
     $audit | Add-Member -NotePropertyName AdminScopesAvailable -NotePropertyValue ([bool]$admins.Available) -Force
@@ -1308,6 +1501,10 @@ function New-CollectionDeletePlan {
         $row = $rowById[$id]
         if ($row.IsBuiltIn) {
             $blockers.Add('Built-in collection cannot be deleted')
+        }
+        $unknown = Get-AuditorText $row 'UnknownFields'
+        if ($unknown) {
+            $blockers.Add(('Cannot delete: missing or unresolved collection data ({0}); reload the audit after correcting the data' -f $unknown))
         }
         if ($AuditData.DependentsBySource.ContainsKey($id)) {
             foreach ($dep in @($AuditData.DependentsBySource[$id])) {
@@ -1449,6 +1646,10 @@ function New-CollectionDeletePlan {
         if ($null -ne $deploymentsAvailable -and -not [bool]$deploymentsAvailable) {
             $planWarnings.Add('Warning: Deployments could not be read')
             $deploySummary = 'Unavailable'
+        }
+        $unknownLimits = Get-AuditorRowValue -Row $AuditData -Name 'UnknownLimitingCollections'
+        if ($null -ne $unknownLimits -and @($unknownLimits).Count -gt 0) {
+            $planWarnings.Add(('Warning: {0} collection(s) have an unknown limiting collection and might use this collection as their limiting collection' -f @($unknownLimits).Count))
         }
         $scopesAvailable = Get-AuditorRowValue -Row $AuditData -Name 'AdminScopesAvailable'
         if ($null -ne $scopesAvailable -and -not [bool]$scopesAvailable) {
@@ -1649,8 +1850,25 @@ function Export-AuditCsv {
                 NoAdminRefs = $_.NoAdminRefs
                 LooksOrphaned = $_.LooksOrphaned
                 Flags = $_.FlagsText
+                UnknownFields = Get-AuditorText $_ 'UnknownFields'
             }
         })
+    foreach ($exportRow in $exportRows) {
+        if ($null -eq $exportRow) { continue }
+        if ($exportRow.UnknownFields -match 'MemberCount') {
+            $exportRow.MemberCount = 'Unknown'
+            $exportRow.IsEmpty = 'Unknown'
+        }
+        if ($exportRow.UnknownFields -match 'LimitToCollectionID') {
+            $exportRow.LimitingCollectionID = 'Unknown'
+        }
+        if ([string]$exportRow.Flags -match 'Unknown \(References\)') {
+            $exportRow.NotReferencedByCollections = 'Unknown'
+        }
+        if ([string]$exportRow.Flags -match 'Unknown \(Orphaned\)') {
+            $exportRow.LooksOrphaned = 'Unknown'
+        }
+    }
     $fsPath = 'Microsoft.PowerShell.Core\FileSystem::' + $Path
     $exportRows | Export-Csv -LiteralPath $fsPath -NoTypeInformation -Encoding UTF8
 }
@@ -2014,7 +2232,9 @@ public class CollectionAuditorRow : INotifyPropertyChanged {
     public string CollectionType { get; set; }
     public int CollectionTypeCode { get; set; }
     public string FolderPath { get; set; }
-    public int MemberCount { get; set; }
+    public int? MemberCount { get; set; }
+    public string MemberCountText { get { return MemberCount.HasValue ? MemberCount.Value.ToString() : "Unknown"; } }
+    public string UnknownFields { get; set; }
     public int RefreshTypeCode { get; set; }
     public string RefreshTypeText { get; set; }
     public string LastActivityTime { get; set; }
@@ -2129,7 +2349,9 @@ function ConvertTo-AuditorRowList {
         $item.CollectionType = [string]$r.CollectionType
         $item.CollectionTypeCode = [int]$r.CollectionTypeCode
         $item.FolderPath = [string]$r.FolderPath
-        $item.MemberCount = [int]$r.MemberCount
+        $item.UnknownFields = Get-AuditorText $r 'UnknownFields'
+        if ($null -eq $r.MemberCount) { $item.MemberCount = $null }
+        else { $item.MemberCount = [int]$r.MemberCount }
         $item.RefreshTypeCode = [int]$r.RefreshTypeCode
         $item.RefreshTypeText = [string]$r.RefreshTypeText
         $item.LastActivityTime = [string]$r.LastActivityTime
@@ -2429,7 +2651,10 @@ function Show-SelectedCollectionDetails {
 
     $limit = [string]$selected.LimitToCollectionID
     $limitText = 'None'
-    if ($limit) {
+    if ([string]$selected.LimitingCollection -eq 'Unknown') {
+        $limitText = 'Unknown'
+    }
+    elseif ($limit) {
         $limitText = $limit
         if (-not [string]::IsNullOrWhiteSpace([string]$selected.LimitToCollectionName)) {
             $limitText = ('{0} ({1})' -f $selected.LimitToCollectionName, $limit)
