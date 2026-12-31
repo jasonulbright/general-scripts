@@ -1157,6 +1157,7 @@ function Get-AuditorFlagToolTip {
         'Cleanup candidate' = 'Not built-in, 0 members, 0 deployments, not used as a limiting collection or in include/exclude membership rules by another collection, and all values known.'
         'Empty collection' = 'Empty Collections: Lists collections in your environment that have no members.'
         'Incremental updates' = 'Use incremental updates for this collection: Select this option to periodically scan for and update only new or changed resources from the previous collection evaluation. This process is independent of a full collection evaluation. By default, incremental updates occur at 5-minute intervals.'
+        'Scheduled full update without query or include/exclude rules' = 'Schedule a full update on this collection: Schedule a regular full evaluation of the collection membership. This collection has no query, include, or exclude membership rules. Use direct rules to choose the users or computers that you want to add to a collection. The membership doesn''t change unless you remove a resource from Configuration Manager.'
         'No deployments' = 'No deployments: v_DeploymentSummary, which lists all deployments that are currently active at the site, has no deployment targeted to this collection.'
         'Not used as limiting collection or by include/exclude membership rules' = 'No other collection uses this collection as its limiting collection or refers to it using include or exclude membership rules. Dependent collections are collections that the current collection limits, or that refer to the current collection using include or exclude rules.'
         'Not assigned to administrative users' = 'You assign collections to an administrative user. You can also assign collections to limit the administrative scope of the user or group. This collection is not assigned to any administrative user.'
@@ -1205,7 +1206,8 @@ function New-CollectionAuditData {
         [hashtable]$SettingsMap = @{},
         [bool]$SettingsAvailable = $true,
         [bool]$DeploymentsAvailable = $true,
-        [bool]$AdminAssignmentsAvailable = $true
+        [bool]$AdminAssignmentsAvailable = $true,
+        [bool]$QueryRulesAvailable = $true
     )
     $byId = @{}
     foreach ($c in $Collections) {
@@ -1253,6 +1255,27 @@ function New-CollectionAuditData {
                 RelationshipType = [int]$d.RelationshipType
                 RelationshipTypeText = ConvertTo-RelationshipTypeText -RelationshipType ([int]$d.RelationshipType)
             })
+    }
+
+    # Collections that own include or exclude membership rules.
+    $includeExcludeOwners = @{}
+    $queryOwners = @{}
+    if ($DependenciesAvailable) {
+        foreach ($d in $Dependencies) {
+            if ($null -eq $d) { continue }
+            if ([int]$d.RelationshipType -in @(2, 3)) {
+                $includeExcludeOwners[[string]$d.DependentCollectionID] = $true
+            }
+        }
+    }
+    if ($QueryRulesAvailable) {
+        $queryIndex = Get-AuditorCollectionIndex -Collections $Collections
+        foreach ($q in $QueryRules) {
+            if ($null -eq $q) { continue }
+            $qid = [string]$q.CollectionID
+            if ($queryIndex.ContainsKey($qid)) { $qid = [string]$queryIndex[$qid] }
+            $queryOwners[$qid] = $true
+        }
     }
 
     $deploymentsByColl = @{}
@@ -1338,11 +1361,27 @@ function New-CollectionAuditData {
         $cleanupUnknown = ($unknown.Count -gt 0 -or -not $DeploymentsAvailable -or (-not $DependenciesAvailable -and $depCount -eq 0) -or ($unknownLimits.Count -gt 0 -and $depCount -eq 0))
         if ($looksOrphaned) { $orphanedTotal++ }
 
+        $isScheduledWithoutRules = $false
+        $scheduledWithoutRulesDetails = 'Unknown'
+        if (-not $isBuiltIn -and ($unknown -notcontains 'CollectionID') -and ($unknown -notcontains 'CollectionType') -and [int]$c.CollectionTypeCode -in @(1, 2) -and [int]$c.RefreshTypeCode -in @(2, 6)) {
+            if ($queryOwners.ContainsKey($id) -or $includeExcludeOwners.ContainsKey($id)) {
+                $scheduledWithoutRulesDetails = 'No'
+            }
+            elseif ($QueryRulesAvailable -and $DependenciesAvailable) {
+                $isScheduledWithoutRules = $true
+                $scheduledWithoutRulesDetails = 'Yes'
+            }
+        }
+        else {
+            $scheduledWithoutRulesDetails = 'No'
+        }
+
         $flags = New-Object 'System.Collections.Generic.List[string]'
         if ($isBuiltIn) { $flags.Add('Built-in') }
         if ($looksOrphaned) { $flags.Add('Cleanup candidate') }
         if ($isEmpty) { $flags.Add('Empty collection') }
         if ($isIncremental) { $flags.Add('Incremental updates') }
+        if ($isScheduledWithoutRules) { $flags.Add('Scheduled full update without query or include/exclude rules') }
         if ($noDeployments) { $flags.Add('No deployments') }
         if ($noDependents) { $flags.Add('Not used as limiting collection or by include/exclude membership rules') }
         if ($noAdminRefs) { $flags.Add('Not assigned to administrative users') }
@@ -1408,6 +1447,8 @@ function New-CollectionAuditData {
                 IsBuiltIn = $isBuiltIn
                 IsEmpty = $isEmpty
                 IsIncremental = $isIncremental
+                IsScheduledWithoutRules = $isScheduledWithoutRules
+                ScheduledWithoutRulesDetails = $scheduledWithoutRulesDetails
                 NoDeployments = $noDeployments
                 NoDependents = $noDependents
                 NoAdminRefs = $noAdminRefs
@@ -1472,6 +1513,7 @@ function Read-FullCollectionAudit {
         Deployments = $deploys.Rows
         AdminAssignments = $admins.Rows
         QueryRules = $queries.Rows
+        QueryRulesAvailable = ([bool]$queries.Available)
         FolderMap = $folders.Map
         MaintenanceWindows = $windows.Rows
         MaintenanceWindowsAvailable = ([bool]$windows.Available)
@@ -2503,6 +2545,8 @@ public class CollectionAuditorRow : INotifyPropertyChanged {
     public bool IsBuiltIn { get; set; }
     public bool IsEmpty { get; set; }
     public bool IsIncremental { get; set; }
+    public bool IsScheduledWithoutRules { get; set; }
+    public string ScheduledWithoutRulesDetails { get; set; }
     public bool NoDeployments { get; set; }
     public bool NoDependents { get; set; }
     public bool NoAdminRefs { get; set; }
@@ -2624,6 +2668,8 @@ function ConvertTo-AuditorRowList {
         $item.IsBuiltIn = [bool]$r.IsBuiltIn
         $item.IsEmpty = [bool]$r.IsEmpty
         $item.IsIncremental = [bool]$r.IsIncremental
+        $item.IsScheduledWithoutRules = [bool](Get-AuditorRowValue -Row $r -Name 'IsScheduledWithoutRules')
+        $item.ScheduledWithoutRulesDetails = Get-AuditorText $r 'ScheduledWithoutRulesDetails'
         $item.NoDeployments = [bool]$r.NoDeployments
         $item.NoDependents = [bool]$r.NoDependents
         $item.NoAdminRefs = [bool]$r.NoAdminRefs
@@ -2932,6 +2978,309 @@ function ConvertTo-AuditorUpdatedRefresh {
     $AuditData.IncrementalCount = @(@($AuditData.Rows) | Where-Object { $null -ne $_ -and $_.IsIncremental }).Count
 }
 
+function Get-AuditorScheduleRemovalPlan {
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rows)
+    $changes = New-Object 'System.Collections.Generic.List[object]'
+    $skipped = New-Object 'System.Collections.Generic.List[object]'
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($row in $Rows) {
+        if ($null -eq $row) { continue }
+        $id = [string]$row.CollectionID
+        $type = Get-AuditorText $row 'CollectionType'
+        $refresh = -1
+        [void][int]::TryParse((Get-AuditorText $row 'RefreshTypeCode'), [ref]$refresh)
+        $reason = ''
+        if ([bool]$row.IsBuiltIn -or $id.StartsWith('SMS', [System.StringComparison]::OrdinalIgnoreCase)) {
+            $reason = 'Built-in collection'
+        }
+        elseif ($type -notin @('Device', 'User')) {
+            $reason = 'Collection type is unknown'
+        }
+        elseif (-not $id -or (Get-AuditorText $row 'UnknownFields') -match 'CollectionID') {
+            $reason = 'Collection ID is unresolved'
+        }
+        elseif ($refresh -notin @(2, 6)) {
+            $reason = 'Does not have scheduled full updates'
+        }
+        elseif (-not [bool](Get-AuditorRowValue -Row $row -Name 'IsScheduledWithoutRules')) {
+            if ((Get-AuditorText $row 'ScheduledWithoutRulesDetails') -eq 'Unknown') {
+                $reason = 'Membership rules could not be read'
+            }
+            else {
+                $reason = 'Has query, include, or exclude membership rules'
+            }
+        }
+        elseif (-not $seen.Add($id)) {
+            $reason = 'Duplicate collection'
+        }
+        if ($reason) {
+            $skipped.Add([pscustomobject]@{ CollectionID = $id; Name = [string]$row.Name; Reason = $reason })
+            continue
+        }
+        if ($refresh -eq 6) {
+            $newCode = 4
+            $newType = 'Continuous'
+            $resultText = 'Incremental only (4); keeps incremental updates'
+        }
+        else {
+            $newCode = 1
+            $newType = 'Manual'
+            $resultText = 'Manual (1); no schedule'
+        }
+        $currentText = if ($refresh -eq 6) { 'Periodic + Incremental (6)' } else { 'Periodic (2)' }
+        $changes.Add([pscustomobject]@{
+                CollectionID = $id
+                Name = [string]$row.Name
+                CollectionType = $type
+                CurrentRefreshType = $refresh
+                CurrentRefreshTypeText = $currentText
+                NewRefreshType = $newCode
+                NewRefreshTypeName = $newType
+                ResultingRefreshType = $resultText
+                Status = 'Planned'
+                Error = ''
+                AppliedRefreshType = $null
+            })
+    }
+    return [pscustomobject]@{ Changes = $changes.ToArray(); Skipped = $skipped.ToArray() }
+}
+
+function Get-AuditorProviderCollection {
+    param([Parameter(Mandatory)][string]$Id)
+    $found = @(Get-CMCollection -Id $Id -ErrorAction Stop | Where-Object { $null -ne $_ })
+    if ($found.Count -ne 1) { throw ('Collection {0} was not found.' -f $Id) }
+    $collection = $found[0]
+    if ($null -ne $collection.PSObject.Methods['Get'] -and $null -ne $collection.PSObject.Methods['Put']) {
+        $collection.Get()
+    }
+    $returnedId = Get-AuditorText $collection 'CollectionID'
+    if ($returnedId -and $returnedId -ne $Id) {
+        throw ('The SMS Provider returned collection {0} instead of {1}.' -f $returnedId, $Id)
+    }
+    return $collection
+}
+
+function Get-AuditorScheduleProperty {
+    param($Collection)
+    $properties = Get-AuditorRowValue -Row $Collection -Name 'Properties'
+    if ($null -eq $properties) { return $null }
+    if ($properties -is [System.Collections.IDictionary]) {
+        if (@($properties.Keys) -contains 'RefreshSchedule') { return $properties['RefreshSchedule'] }
+        return $null
+    }
+    try {
+        $value = $properties['RefreshSchedule']
+        if ($null -ne $value) { return $value }
+    }
+    catch {
+        Write-Verbose ('The provider property could not be read by index: {0}' -f $_.Exception.Message)
+    }
+    return (Get-AuditorRowValue -Row $properties -Name 'RefreshSchedule')
+}
+
+function Get-AuditorScheduleState {
+    param([Parameter(Mandatory)]$Collection)
+    $property = Get-AuditorScheduleProperty -Collection $Collection
+    $hasProperty = $null -ne $property
+    if ($Collection -is [System.Collections.IDictionary]) {
+        if ($Collection.Contains('RefreshSchedule')) { $hasProperty = $true }
+    }
+    elseif ($null -ne $Collection.PSObject.Properties['RefreshSchedule']) {
+        $hasProperty = $true
+    }
+    if (-not $hasProperty) { throw 'The SMS Provider did not return the collection refresh schedule.' }
+    if ($null -ne $property) {
+        $stored = Get-AuditorRowValue -Row $property -Name 'ObjectArrayValue'
+        if ($null -ne $stored -and @($stored).Count -gt 0) {
+            return (Get-AuditorScheduleText -Collection @{ RefreshSchedule = @($stored) })
+        }
+    }
+    return (Get-AuditorScheduleText -Collection $Collection)
+}
+
+function Get-AuditorProviderQueryRule {
+    param([Parameter(Mandatory)]$Collection)
+    $rules = Get-AuditorRowValue -Row $Collection -Name 'CollectionRules'
+    if ($null -eq $rules) { return $false }
+    foreach ($rule in @($rules)) {
+        if ($null -eq $rule) { continue }
+        if ($null -ne (Get-AuditorRowValue -Row $rule -Name 'QueryExpression')) { return $true }
+        $properties = Get-AuditorRowValue -Row $rule -Name 'Properties'
+        if ($null -eq $properties) { continue }
+        if ($properties -is [System.Collections.IDictionary]) {
+            if (@($properties.Keys) -contains 'QueryExpression') { return $true }
+        }
+        else {
+            try {
+                if ($null -ne $properties['QueryExpression']) { return $true }
+            }
+            catch {
+                Write-Verbose ('The provider property could not be read by index: {0}' -f $_.Exception.Message)
+            }
+        }
+    }
+    return $false
+}
+
+function Invoke-AuditorScheduleRemoval {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Plan,
+        [AllowEmptyCollection()][object[]]$Skipped = @(),
+        [switch]$DryRun
+    )
+    $changed = 0
+    $dry = 0
+    $failed = 0
+    $runtimeSkipped = 0
+    foreach ($item in $Plan) {
+        if ($null -eq $item) { continue }
+        $id = [string]$item.CollectionID
+        try {
+            if ($id.StartsWith('SMS', [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Built-in collection cannot be modified.'
+            }
+            $expected = switch ([int]$item.CurrentRefreshType) {
+                2 { 1 }
+                6 { 4 }
+                default { throw ('Refresh type {0} does not have scheduled full updates.' -f $item.CurrentRefreshType) }
+            }
+            $name = if ($expected -eq 4) { 'Continuous' } else { 'Manual' }
+            if ([int]$item.NewRefreshType -ne $expected -or [string]$item.NewRefreshTypeName -ne $name) {
+                throw 'The planned refresh type does not match the current refresh type.'
+            }
+            if ($DryRun) {
+                $item.Status = 'DryRun'
+                $dry++
+                Write-AuditorLog ('DRY RUN: Would run Set-CMCollection -CollectionId {0} -RefreshType {1}. {2}: {3} -> {4}.' -f $id, $name, $item.Name, $item.CurrentRefreshTypeText, $item.ResultingRefreshType)
+                continue
+            }
+
+            $current = Get-AuditorProviderCollection -Id $id
+            if ((Get-AuditorText $current 'IsBuiltIn') -in @('True', '1')) {
+                throw 'Built-in collection cannot be modified.'
+            }
+            $typeCode = switch ([string]$item.CollectionType) {
+                'User' { '1' }
+                'Device' { '2' }
+                default { throw 'Collection type is unknown.' }
+            }
+            if ((Get-AuditorText $current 'CollectionType') -ne $typeCode) {
+                throw 'Collection type changed since the audit or could not be read; reload the audit.'
+            }
+            if ((Get-AuditorText $current 'RefreshType') -ne [string]$item.CurrentRefreshType) {
+                throw ('Refresh type changed since the audit (now {0}); reload the audit.' -f (Get-AuditorText $current 'RefreshType'))
+            }
+            [void](Get-AuditorScheduleState -Collection $current)
+
+            $hasRules = Get-AuditorProviderQueryRule -Collection $current
+            if (-not $hasRules) {
+                $liveRules = New-Object 'System.Collections.Generic.List[object]'
+                foreach ($rule in @(Get-CMCollectionQueryMembershipRule -CollectionId $id -ErrorAction Stop)) {
+                    if ($null -ne $rule) { $liveRules.Add($rule) }
+                }
+                foreach ($rule in @(Get-CMCollectionIncludeMembershipRule -CollectionId $id -ErrorAction Stop)) {
+                    if ($null -ne $rule) { $liveRules.Add($rule) }
+                }
+                foreach ($rule in @(Get-CMCollectionExcludeMembershipRule -CollectionId $id -ErrorAction Stop)) {
+                    if ($null -ne $rule) { $liveRules.Add($rule) }
+                }
+                $hasRules = ($liveRules.Count -gt 0)
+            }
+            if ($hasRules) {
+                $item.Status = 'Skipped'
+                $runtimeSkipped++
+                Write-AuditorLog ('SKIP {0} ({1}): The collection now has query, include, or exclude membership rules; reload the audit.' -f $item.Name, $id)
+                continue
+            }
+
+            Write-AuditorLog -Stage -Message ('Removing scheduled updates from {0} ({1}).' -f $item.Name, $id)
+            Set-CMCollection -CollectionId $id -RefreshType $name -ErrorAction Stop
+            $item.Status = 'Changed'
+
+            try {
+                $after = Get-AuditorProviderCollection -Id $id
+                $actual = Get-AuditorText $after 'RefreshType'
+                if ($actual -ne [string]$expected) {
+                    throw ('The collection now has refresh type {0}; expected {1}.' -f $actual, $expected)
+                }
+                $item.AppliedRefreshType = $expected
+                $remaining = Get-AuditorScheduleState -Collection $after
+                if (-not [string]::IsNullOrEmpty($remaining)) {
+                    # Set-CMCollection sets a schedule but has no parameter to clear one.
+                    $property = Get-AuditorScheduleProperty -Collection $after
+                    if ($null -eq $property -or $null -eq $after.PSObject.Methods['Put']) {
+                        throw 'The refresh type changed, but the stored refresh schedule could not be cleared.'
+                    }
+                    $property.ObjectArrayValue = New-Object object[] 0
+                    $after.Put()
+                    $after = Get-AuditorProviderCollection -Id $id
+                    $actual = Get-AuditorText $after 'RefreshType'
+                    if ($actual -ne [string]$expected) {
+                        $item.AppliedRefreshType = $null
+                        throw ('After clearing the schedule, the collection has refresh type {0}; expected {1}.' -f $actual, $expected)
+                    }
+                    $remaining = Get-AuditorScheduleState -Collection $after
+                    if (-not [string]::IsNullOrEmpty($remaining)) {
+                        throw 'The refresh type changed, but the collection still has a refresh schedule.'
+                    }
+                }
+            }
+            catch {
+                $item.Status = 'Changed; verification failed'
+                throw $_
+            }
+            $changed++
+            Write-AuditorLog ('Changed {0} ({1}): {2} -> {3}. Confirmed that the collection has no refresh schedule.' -f $item.Name, $id, $item.CurrentRefreshTypeText, $item.ResultingRefreshType)
+        }
+        catch {
+            $failed++
+            if ($item.Status -ne 'Changed; verification failed') { $item.Status = 'Failed' }
+            $item.Error = Get-AuditorExceptionMessage -Exception $_.Exception
+            Write-AuditorLog ('ERROR removing scheduled updates from {0} ({1}): {2}' -f $item.Name, $id, $item.Error)
+        }
+    }
+    $skipCount = @(@($Skipped) | Where-Object { $null -ne $_ }).Count + $runtimeSkipped
+    $summary = if ($DryRun) {
+        ('Remove scheduled updates dry run: {0} would change, {1} skipped, {2} failed.' -f $dry, $skipCount, $failed)
+    }
+    else {
+        ('Remove scheduled updates: {0} changed, {1} skipped, {2} failed.' -f $changed, $skipCount, $failed)
+    }
+    Write-AuditorLog $summary
+    return [pscustomobject]@{
+        Changed = $changed
+        DryRun = $dry
+        Failed = $failed
+        Skipped = $skipCount
+        Summary = $summary
+        Plan = $Plan
+    }
+}
+
+function ConvertTo-AuditorUpdatedSchedule {
+    param([Parameter(Mandatory)]$AuditData, [AllowEmptyCollection()][object[]]$Plan = @())
+    $updates = @{}
+    foreach ($item in $Plan) {
+        if ($null -eq $item) { continue }
+        $applied = Get-AuditorRowValue -Row $item -Name 'AppliedRefreshType'
+        if ($null -ne $applied) { $updates[[string]$item.CollectionID] = [int]$applied }
+    }
+    foreach ($row in @($AuditData.Rows)) {
+        if ($null -eq $row -or -not $updates.ContainsKey([string]$row.CollectionID)) { continue }
+        $newType = [int]$updates[[string]$row.CollectionID]
+        $row.RefreshTypeCode = $newType
+        $row.RefreshTypeText = ConvertTo-RefreshTypeText -RefreshType $newType
+        $row.IsIncremental = ($newType -in @(4, 6))
+        $row.IsScheduledWithoutRules = $false
+        $row.ScheduledWithoutRulesDetails = 'No'
+        $row.RefreshTypeToolTip = Get-AuditorRefreshToolTip -RefreshType $newType
+        $remaining = @(@(([string]$row.FlagsText) -split ', ') | Where-Object { $_ -and $_ -ne 'Scheduled full update without query or include/exclude rules' })
+        $row.FlagsText = $remaining -join ', '
+        $row.FlagsToolTip = Get-AuditorFlagToolTip -Flags ([string[]]$remaining)
+    }
+    $AuditData.IncrementalCount = @(@($AuditData.Rows) | Where-Object { $null -ne $_ -and $_.IsIncremental }).Count
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 $initialDrive = Get-DiscoveryDrive
@@ -2966,8 +3315,8 @@ $window = [System.Windows.Markup.XamlReader]::Load($reader)
 $ui = @{}
 foreach ($name in @(
         'BarProgress', 'TxtStatus', 'TxtSiteCode', 'TxtSqlServer', 'TxtDatabase', 'TxtProvider',
-        'BtnLoadAudit', 'BtnCancel', 'TxtNameFilter', 'ChkFilterDevice', 'ChkFilterUser', 'BtnRemoveIncremental',
-        'ChkHideBuiltIn', 'ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterNoDeployments',
+        'BtnLoadAudit', 'BtnCancel', 'TxtNameFilter', 'ChkFilterDevice', 'ChkFilterUser', 'BtnRemoveIncremental', 'BtnRemoveScheduled',
+        'ChkHideBuiltIn', 'ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterScheduledWithoutRules', 'ChkFilterNoDeployments',
         'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned',
         'BtnClearFilters', 'BtnSelectAll', 'BtnSelectNone', 'ChkSelectAllHeader',
         'ChkStripAdmins', 'ChkIncludeExternal', 'ChkRemoveMembershipRules', 'ChkDryRun', 'BtnPreviewDelete', 'BtnDeleteChecked',
@@ -2975,7 +3324,7 @@ foreach ($name in @(
         'BorderIncrementalBanner', 'TxtAuditSummary', 'TxtIncrementalSummary',
         'GridAudit', 'TabBottom',
         'GridDetailAdmins', 'GridDetailDeployments', 'GridDetailDependents', 'GridDetailQueries',
-        'GridDetailWindows', 'GridDetailSettings', 'TxtDetailLimitingCollection',
+        'GridDetailWindows', 'GridDetailSettings', 'TxtDetailLimitingCollection', 'TxtDetailScheduledWithoutRules',
         'GridPlan', 'TxtLog'
     )) {
     $ui[$name] = $window.FindName($name)
@@ -2992,6 +3341,7 @@ $script:filterState = @{
     HideBuiltIn = $true
     OnlyEmpty = $false
     OnlyIncremental = $false
+    OnlyScheduledWithoutRules = $false
     OnlyNoDeploys = $false
     OnlyNoDeps = $false
     OnlyNoAdmins = $false
@@ -3079,6 +3429,7 @@ function Update-AuditFilter {
         HideBuiltIn = [bool]$ui.ChkHideBuiltIn.IsChecked
         OnlyEmpty = [bool]$ui.ChkFilterEmpty.IsChecked
         OnlyIncremental = [bool]$ui.ChkFilterIncremental.IsChecked
+        OnlyScheduledWithoutRules = [bool]$ui.ChkFilterScheduledWithoutRules.IsChecked
         OnlyNoDeploys = [bool]$ui.ChkFilterNoDeployments.IsChecked
         OnlyNoDeps = [bool]$ui.ChkFilterNoDependents.IsChecked
         OnlyNoAdmins = [bool]$ui.ChkFilterNoAdmins.IsChecked
@@ -3097,6 +3448,7 @@ function Update-AuditFilter {
         if (-not (($collectionType -eq 'Device' -and $f.Device) -or ($collectionType -eq 'User' -and $f.User))) { return $false }
         if ($f.OnlyEmpty -and -not $item.IsEmpty) { return $false }
         if ($f.OnlyIncremental -and -not $item.IsIncremental) { return $false }
+        if ($f.OnlyScheduledWithoutRules -and -not $item.IsScheduledWithoutRules) { return $false }
         if ($f.OnlyNoDeploys -and -not $item.NoDeployments) { return $false }
         if ($f.OnlyNoDeps -and -not $item.NoDependents) { return $false }
         if ($f.OnlyNoAdmins -and -not $item.NoAdminRefs) { return $false }
@@ -3124,6 +3476,7 @@ function Show-SelectedCollectionDetails {
         $ui.GridDetailWindows.ItemsSource = $null
         $ui.GridDetailSettings.ItemsSource = $null
         $ui.TxtDetailLimitingCollection.Text = ''
+        $ui.TxtDetailScheduledWithoutRules.Text = ''
         return
     }
     Initialize-AuditorRowTypes
@@ -3177,6 +3530,12 @@ function Show-SelectedCollectionDetails {
         }
     }
     $ui.TxtDetailLimitingCollection.Text = 'Limiting collection: ' + $limitText
+    $scheduledDetail = Get-AuditorText $selected 'ScheduledWithoutRulesDetails'
+    if (-not $scheduledDetail) {
+        $scheduledDetail = if ([bool](Get-AuditorRowValue -Row $selected -Name 'IsScheduledWithoutRules')) { 'Yes' } else { 'No' }
+    }
+    $scheduledDetailLabel = 'Scheduled full update without query or include/exclude rules'
+    $ui.TxtDetailScheduledWithoutRules.Text = $scheduledDetailLabel + ': ' + $scheduledDetail
 
     $wList = New-Object 'System.Collections.Generic.List[CollectionAuditorWindowRow]'
     $allWindows = Get-AuditorRowValue -Row $script:auditData -Name 'MaintenanceWindowsByCollection'
@@ -3196,7 +3555,8 @@ function Show-SelectedCollectionDetails {
     $initialSettings = @(
         @('Last refresh', [string]$selected.LastRefreshTime),
         @('Last change', [string]$selected.LastChangeTime),
-        @('Built-in', $(if ($selected.IsBuiltIn) { 'Yes' } else { 'No' }))
+        @('Built-in', $(if ($selected.IsBuiltIn) { 'Yes' } else { 'No' })),
+        @('Scheduled full update without query or include/exclude rules', $scheduledDetail)
     )
     foreach ($entry in $initialSettings) {
         $r = New-Object CollectionAuditorSettingRow
@@ -3385,7 +3745,12 @@ $script:worker = {
                     Connect-CmDrive -SiteCode $Job.SiteCode -Provider $Job.Provider
                 }
                 if ($kind -eq 'Refresh') {
-                    $State.Result = Invoke-AuditorRefreshRemoval -Plan @($Job.Plan) -Skipped @($Job.Skipped) -DryRun:([bool]$Job.DryRun)
+                    if ($Job.ContainsKey('RemoveScheduled') -and [bool]$Job.RemoveScheduled) {
+                        $State.Result = Invoke-AuditorScheduleRemoval -Plan @($Job.Plan) -Skipped @($Job.Skipped) -DryRun:([bool]$Job.DryRun)
+                    }
+                    else {
+                        $State.Result = Invoke-AuditorRefreshRemoval -Plan @($Job.Plan) -Skipped @($Job.Skipped) -DryRun:([bool]$Job.DryRun)
+                    }
                 }
                 else {
                     $State.Result = Invoke-CollectionDeletePlan -Plan $Job.Plan -StripAdminScopes:([bool]$Job.StripAdminScopes) -DryRun:([bool]$Job.DryRun)
@@ -3405,7 +3770,7 @@ $script:worker = {
 
 function Set-AuditorBusy {
     param([bool]$Busy)
-    foreach ($name in @('BtnLoadAudit', 'BtnPreviewDelete', 'BtnDeleteChecked', 'BtnRemoveIncremental', 'BtnExportAudit', 'BtnExportPlan')) {
+    foreach ($name in @('BtnLoadAudit', 'BtnPreviewDelete', 'BtnDeleteChecked', 'BtnRemoveIncremental', 'BtnRemoveScheduled', 'BtnExportAudit', 'BtnExportPlan')) {
         $ui[$name].IsEnabled = -not $Busy
     }
     $ui.BtnCancel.IsEnabled = $Busy
@@ -3606,7 +3971,12 @@ function Complete-UiWork {
             }
             'Refresh' {
                 $summary = $state.Result
-                ConvertTo-AuditorUpdatedRefresh -AuditData $script:auditData -Plan @($summary.Plan)
+                if ($work.Job.ContainsKey('RemoveScheduled') -and [bool]$work.Job.RemoveScheduled) {
+                    ConvertTo-AuditorUpdatedSchedule -AuditData $script:auditData -Plan @($summary.Plan)
+                }
+                else {
+                    ConvertTo-AuditorUpdatedRefresh -AuditData $script:auditData -Plan @($summary.Plan)
+                }
                 Update-AuditFilter
                 Show-SelectedCollectionDetails
                 Set-UiStatus -Text ([string]$summary.Summary)
@@ -3684,7 +4054,7 @@ $ui.BtnLoadAudit.Add_Click({
 
 $ui.BtnCancel.Add_Click({ Stop-UiWork })
 
-foreach ($filterBox in @('ChkHideBuiltIn', 'ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterNoDeployments', 'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned')) {
+foreach ($filterBox in @('ChkHideBuiltIn', 'ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterScheduledWithoutRules', 'ChkFilterNoDeployments', 'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned')) {
     $ui[$filterBox].Add_Checked({ Update-AuditFilter })
     $ui[$filterBox].Add_Unchecked({ Update-AuditFilter })
 }
@@ -3716,34 +4086,39 @@ $ui.BtnClearFilters.Add_Click({
         $ui.ChkFilterDevice.IsChecked = $true
         $ui.ChkFilterUser.IsChecked = $true
         $ui.ChkHideBuiltIn.IsChecked = $true
-        foreach ($filterBox in @('ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterNoDeployments', 'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned')) {
+        foreach ($filterBox in @('ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterScheduledWithoutRules', 'ChkFilterNoDeployments', 'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned')) {
             $ui[$filterBox].IsChecked = $false
         }
         Update-AuditFilter
     })
 
-$ui.BtnRemoveIncremental.Add_Click({
+function Show-AuditorRefreshRemovalPreview {
+    param([switch]$Scheduled)
+    $action = if ($Scheduled) { 'Remove scheduled updates' } else { 'Remove incremental updates' }
         if ($null -eq $script:auditData) {
-            Write-UiLog 'Load the audit before removing incremental updates.'
+            Write-UiLog ('Load the audit before {0}.' -f $action.Substring(0, 1).ToLowerInvariant().Replace('remove ', 'removing '))
             return
         }
         if ($null -ne $script:work) {
-            Write-UiLog 'Wait for the current operation to finish before removing incremental updates.'
+            Write-UiLog ('Wait for the current operation to finish before using {0}.' -f $action)
             return
         }
         $rows = @($script:auditData.Rows | Where-Object { $_.Selected })
         if ($rows.Count -eq 0) {
-            Write-UiLog 'Check at least one device collection before removing incremental updates.'
+            $collectionWord = if ($Scheduled) { 'collection' } else { 'device collection' }
+            Write-UiLog ('Check at least one {0} before using {1}.' -f $collectionWord, $action)
             return
         }
-        $plan = Get-AuditorRefreshRemovalPlan -Rows $rows
+        $plan = if ($Scheduled) { Get-AuditorScheduleRemovalPlan -Rows $rows } else { Get-AuditorRefreshRemovalPlan -Rows $rows }
         foreach ($skip in @($plan.Skipped)) {
             if ($null -eq $skip) { continue }
             Write-UiLog ('SKIP {0} ({1}): {2}.' -f $skip.Name, $skip.CollectionID, $skip.Reason)
         }
         if (@($plan.Changes).Count -eq 0) {
-            Write-UiLog 'No checked device collections have incremental updates that can be removed.'
-            Set-UiStatus -Text 'No checked device collections to change. See the Log tab for skipped collections.'
+            if ($Scheduled) { Write-UiLog 'No checked collections are flagged as Scheduled full update without query or include/exclude rules.' }
+            else { Write-UiLog 'No checked device collections have incremental updates that can be removed.' }
+            $noneText = if ($Scheduled) { 'No checked collections to change. See the Log tab for skipped collections.' } else { 'No checked device collections to change. See the Log tab for skipped collections.' }
+            Set-UiStatus -Text $noneText
             return
         }
 
@@ -3772,8 +4147,10 @@ $ui.BtnRemoveIncremental.Add_Click({
 "@
         $dialog = [System.Windows.Markup.XamlReader]::Parse($previewXaml)
         $dialog.Owner = $window
+        $dialog.Title = $action
         $mode = if ($dryRun) { 'DRY RUN (no changes will be made)' } else { 'LIVE (changes via ConfigMgr provider)' }
-        $dialog.FindName('TxtPreview').Text = ('{0}. Device collections to change: {1}. Skipped: {2} (see Log tab).' -f $mode, @($plan.Changes).Count, @($plan.Skipped).Count)
+        $previewPattern = if ($Scheduled) { '{0}. Device and user collections to change: {1}. Skipped: {2} (see Log tab).' } else { '{0}. Device collections to change: {1}. Skipped: {2} (see Log tab).' }
+        $dialog.FindName('TxtPreview').Text = ($previewPattern -f $mode, @($plan.Changes).Count, @($plan.Skipped).Count)
         $dialog.FindName('GridPreview').ItemsSource = @($plan.Changes)
         $apply = $dialog.FindName('BtnApply')
         $apply.Content = if ($dryRun) { 'Run dry run' } else { 'Apply' }
@@ -3782,12 +4159,13 @@ $ui.BtnRemoveIncremental.Add_Click({
         $accepted = $dialog.ShowDialog()
         $script:refreshPreviewDialog = $null
         if ($accepted -ne $true) {
-            Write-UiLog 'Remove incremental updates cancelled at preview.'
+            Write-UiLog ('{0} cancelled at preview.' -f $action)
             return
         }
 
         Start-UiWork -Job @{
             Kind = 'Refresh'
+            RemoveScheduled = [bool]$Scheduled
             SiteCode = $ui.TxtSiteCode.Text.Trim()
             SqlServer = $ui.TxtSqlServer.Text.Trim()
             DatabaseName = $ui.TxtDatabase.Text.Trim()
@@ -3796,7 +4174,10 @@ $ui.BtnRemoveIncremental.Add_Click({
             Skipped = @($plan.Skipped)
             DryRun = $dryRun
         }
-    })
+}
+
+$ui.BtnRemoveIncremental.Add_Click({ Show-AuditorRefreshRemovalPreview })
+$ui.BtnRemoveScheduled.Add_Click({ Show-AuditorRefreshRemovalPreview -Scheduled })
 
 $ui.BtnSelectAll.Add_Click({
         if ($null -eq $script:auditView) { return }
