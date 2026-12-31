@@ -1158,6 +1158,7 @@ function Get-AuditorFlagToolTip {
         'Empty collection' = 'Empty Collections: Lists collections in your environment that have no members.'
         'Incremental updates' = 'Use incremental updates for this collection: Select this option to periodically scan for and update only new or changed resources from the previous collection evaluation. This process is independent of a full collection evaluation. By default, incremental updates occur at 5-minute intervals.'
         'Scheduled full update without query or include/exclude rules' = 'Schedule a full update on this collection: Schedule a regular full evaluation of the collection membership. This collection has no query, include, or exclude membership rules. Use direct rules to choose the users or computers that you want to add to a collection. The membership doesn''t change unless you remove a resource from Configuration Manager.'
+        'Query rules without incremental or scheduled updates' = 'Query rule: Dynamically update the membership of a collection based on a query that Configuration Manager runs on a schedule. This collection has query rules, but neither Use incremental updates for this collection nor Schedule a full update on this collection is enabled. Manual (1): An administrator manually triggers a membership update in the Configuration Manager console with Update Membership or with the Invoke-CMCollectionUpdate cmdlet.'
         'No deployments' = 'No deployments: v_DeploymentSummary, which lists all deployments that are currently active at the site, has no deployment targeted to this collection.'
         'Not used as limiting collection or by include/exclude membership rules' = 'No other collection uses this collection as its limiting collection or refers to it using include or exclude membership rules. Dependent collections are collections that the current collection limits, or that refer to the current collection using include or exclude rules.'
         'Not assigned to administrative users' = 'You assign collections to an administrative user. You can also assign collections to limit the administrative scope of the user or group. This collection is not assigned to any administrative user.'
@@ -1376,12 +1377,27 @@ function New-CollectionAuditData {
             $scheduledWithoutRulesDetails = 'No'
         }
 
+        $hasQueryRules = ($QueryRulesAvailable -and $queryOwners.ContainsKey($id))
+        $manualQueryEligible = (-not $isBuiltIn -and ($unknown -notcontains 'CollectionID') -and ($unknown -notcontains 'CollectionType') -and [int]$c.CollectionTypeCode -in @(1, 2))
+        $isManualQuery = $false
+        $manualQueryDetails = 'No'
+        if ($manualQueryEligible -and [int]$c.RefreshTypeCode -eq 1) {
+            if (-not $QueryRulesAvailable) {
+                $manualQueryDetails = 'Unknown'
+            }
+            elseif ($hasQueryRules) {
+                $isManualQuery = $true
+                $manualQueryDetails = 'Yes'
+            }
+        }
+
         $flags = New-Object 'System.Collections.Generic.List[string]'
         if ($isBuiltIn) { $flags.Add('Built-in') }
         if ($looksOrphaned) { $flags.Add('Cleanup candidate') }
         if ($isEmpty) { $flags.Add('Empty collection') }
         if ($isIncremental) { $flags.Add('Incremental updates') }
         if ($isScheduledWithoutRules) { $flags.Add('Scheduled full update without query or include/exclude rules') }
+        if ($isManualQuery) { $flags.Add('Query rules without incremental or scheduled updates') }
         if ($noDeployments) { $flags.Add('No deployments') }
         if ($noDependents) { $flags.Add('Not used as limiting collection or by include/exclude membership rules') }
         if ($noAdminRefs) { $flags.Add('Not assigned to administrative users') }
@@ -1449,6 +1465,9 @@ function New-CollectionAuditData {
                 IsIncremental = $isIncremental
                 IsScheduledWithoutRules = $isScheduledWithoutRules
                 ScheduledWithoutRulesDetails = $scheduledWithoutRulesDetails
+                IsManualQuery = $isManualQuery
+                ManualQueryDetails = $manualQueryDetails
+                HasQueryRulesForManualFlag = ($hasQueryRules -and $manualQueryEligible)
                 NoDeployments = $noDeployments
                 NoDependents = $noDependents
                 NoAdminRefs = $noAdminRefs
@@ -2547,6 +2566,9 @@ public class CollectionAuditorRow : INotifyPropertyChanged {
     public bool IsIncremental { get; set; }
     public bool IsScheduledWithoutRules { get; set; }
     public string ScheduledWithoutRulesDetails { get; set; }
+    public bool IsManualQuery { get; set; }
+    public string ManualQueryDetails { get; set; }
+    public bool HasQueryRulesForManualFlag { get; set; }
     public bool NoDeployments { get; set; }
     public bool NoDependents { get; set; }
     public bool NoAdminRefs { get; set; }
@@ -2670,6 +2692,9 @@ function ConvertTo-AuditorRowList {
         $item.IsIncremental = [bool]$r.IsIncremental
         $item.IsScheduledWithoutRules = [bool](Get-AuditorRowValue -Row $r -Name 'IsScheduledWithoutRules')
         $item.ScheduledWithoutRulesDetails = Get-AuditorText $r 'ScheduledWithoutRulesDetails'
+        $item.IsManualQuery = [bool](Get-AuditorRowValue -Row $r -Name 'IsManualQuery')
+        $item.ManualQueryDetails = Get-AuditorText $r 'ManualQueryDetails'
+        $item.HasQueryRulesForManualFlag = [bool](Get-AuditorRowValue -Row $r -Name 'HasQueryRulesForManualFlag')
         $item.NoDeployments = [bool]$r.NoDeployments
         $item.NoDependents = [bool]$r.NoDependents
         $item.NoAdminRefs = [bool]$r.NoAdminRefs
@@ -2972,6 +2997,14 @@ function ConvertTo-AuditorUpdatedRefresh {
         $row.IsIncremental = $false
         $row.RefreshTypeToolTip = Get-AuditorRefreshToolTip -RefreshType $newType
         $remaining = @(@(([string]$row.FlagsText) -split ', ') | Where-Object { $_ -and $_ -ne 'Incremental updates' })
+        if ($newType -eq 1 -and [bool](Get-AuditorRowValue -Row $row -Name 'HasQueryRulesForManualFlag')) {
+            $manualLabel = 'Query rules without incremental or scheduled updates'
+            $row.IsManualQuery = $true
+            $row.ManualQueryDetails = 'Yes'
+            if (@($remaining) -notcontains $manualLabel) {
+                $remaining = @($remaining) + @($manualLabel)
+            }
+        }
         $row.FlagsText = $remaining -join ', '
         $row.FlagsToolTip = Get-AuditorFlagToolTip -Flags ([string[]]$remaining)
     }
@@ -3326,7 +3359,7 @@ $ui = @{}
 foreach ($name in @(
         'BarProgress', 'TxtStatus', 'TxtSiteCode', 'TxtSqlServer', 'TxtDatabase', 'TxtProvider',
         'BtnLoadAudit', 'BtnCancel', 'TxtNameFilter', 'ChkFilterDevice', 'ChkFilterUser', 'BtnRemoveIncremental', 'BtnRemoveScheduled',
-        'ChkHideBuiltIn', 'ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterScheduledWithoutRules', 'ChkFilterNoDeployments',
+        'ChkHideBuiltIn', 'ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterScheduledWithoutRules', 'ChkFilterManualQuery', 'ChkFilterNoDeployments',
         'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned',
         'BtnClearFilters', 'BtnSelectAll', 'BtnSelectNone', 'ChkSelectAllHeader',
         'ChkStripAdmins', 'ChkIncludeExternal', 'ChkRemoveMembershipRules', 'ChkDryRun', 'BtnPreviewDelete', 'BtnDeleteChecked',
@@ -3334,7 +3367,7 @@ foreach ($name in @(
         'BorderIncrementalBanner', 'TxtAuditSummary', 'TxtIncrementalSummary',
         'GridAudit', 'TabBottom',
         'GridDetailAdmins', 'GridDetailDeployments', 'GridDetailDependents', 'GridDetailQueries',
-        'GridDetailWindows', 'GridDetailSettings', 'TxtDetailLimitingCollection', 'TxtDetailScheduledWithoutRules',
+        'GridDetailWindows', 'GridDetailSettings', 'TxtDetailLimitingCollection', 'TxtDetailScheduledWithoutRules', 'TxtDetailManualQuery',
         'GridPlan', 'TxtLog'
     )) {
     $ui[$name] = $window.FindName($name)
@@ -3352,6 +3385,7 @@ $script:filterState = @{
     OnlyEmpty = $false
     OnlyIncremental = $false
     OnlyScheduledWithoutRules = $false
+    OnlyManualQuery = $false
     OnlyNoDeploys = $false
     OnlyNoDeps = $false
     OnlyNoAdmins = $false
@@ -3440,6 +3474,7 @@ function Update-AuditFilter {
         OnlyEmpty = [bool]$ui.ChkFilterEmpty.IsChecked
         OnlyIncremental = [bool]$ui.ChkFilterIncremental.IsChecked
         OnlyScheduledWithoutRules = [bool]$ui.ChkFilterScheduledWithoutRules.IsChecked
+        OnlyManualQuery = [bool]$ui.ChkFilterManualQuery.IsChecked
         OnlyNoDeploys = [bool]$ui.ChkFilterNoDeployments.IsChecked
         OnlyNoDeps = [bool]$ui.ChkFilterNoDependents.IsChecked
         OnlyNoAdmins = [bool]$ui.ChkFilterNoAdmins.IsChecked
@@ -3459,6 +3494,7 @@ function Update-AuditFilter {
         if ($f.OnlyEmpty -and -not $item.IsEmpty) { return $false }
         if ($f.OnlyIncremental -and -not $item.IsIncremental) { return $false }
         if ($f.OnlyScheduledWithoutRules -and -not $item.IsScheduledWithoutRules) { return $false }
+        if ($f.OnlyManualQuery -and -not $item.IsManualQuery) { return $false }
         if ($f.OnlyNoDeploys -and -not $item.NoDeployments) { return $false }
         if ($f.OnlyNoDeps -and -not $item.NoDependents) { return $false }
         if ($f.OnlyNoAdmins -and -not $item.NoAdminRefs) { return $false }
@@ -3487,6 +3523,7 @@ function Show-SelectedCollectionDetails {
         $ui.GridDetailSettings.ItemsSource = $null
         $ui.TxtDetailLimitingCollection.Text = ''
         $ui.TxtDetailScheduledWithoutRules.Text = ''
+        $ui.TxtDetailManualQuery.Text = ''
         return
     }
     Initialize-AuditorRowTypes
@@ -3546,6 +3583,12 @@ function Show-SelectedCollectionDetails {
     }
     $scheduledDetailLabel = 'Scheduled full update without query or include/exclude rules'
     $ui.TxtDetailScheduledWithoutRules.Text = $scheduledDetailLabel + ': ' + $scheduledDetail
+    $manualDetail = Get-AuditorText $selected 'ManualQueryDetails'
+    if (-not $manualDetail) {
+        $manualDetail = if ([bool](Get-AuditorRowValue -Row $selected -Name 'IsManualQuery')) { 'Yes' } else { 'No' }
+    }
+    $manualDetailLabel = 'Query rules without incremental or scheduled updates'
+    $ui.TxtDetailManualQuery.Text = $manualDetailLabel + ': ' + $manualDetail
 
     $wList = New-Object 'System.Collections.Generic.List[CollectionAuditorWindowRow]'
     $allWindows = Get-AuditorRowValue -Row $script:auditData -Name 'MaintenanceWindowsByCollection'
@@ -3566,7 +3609,8 @@ function Show-SelectedCollectionDetails {
         @('Last refresh', [string]$selected.LastRefreshTime),
         @('Last change', [string]$selected.LastChangeTime),
         @('Built-in', $(if ($selected.IsBuiltIn) { 'Yes' } else { 'No' })),
-        @('Scheduled full update without query or include/exclude rules', $scheduledDetail)
+        @('Scheduled full update without query or include/exclude rules', $scheduledDetail),
+        @('Query rules without incremental or scheduled updates', $manualDetail)
     )
     foreach ($entry in $initialSettings) {
         $r = New-Object CollectionAuditorSettingRow
@@ -4064,7 +4108,7 @@ $ui.BtnLoadAudit.Add_Click({
 
 $ui.BtnCancel.Add_Click({ Stop-UiWork })
 
-foreach ($filterBox in @('ChkHideBuiltIn', 'ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterScheduledWithoutRules', 'ChkFilterNoDeployments', 'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned')) {
+foreach ($filterBox in @('ChkHideBuiltIn', 'ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterScheduledWithoutRules', 'ChkFilterManualQuery', 'ChkFilterNoDeployments', 'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned')) {
     $ui[$filterBox].Add_Checked({ Update-AuditFilter })
     $ui[$filterBox].Add_Unchecked({ Update-AuditFilter })
 }
@@ -4096,7 +4140,7 @@ $ui.BtnClearFilters.Add_Click({
         $ui.ChkFilterDevice.IsChecked = $true
         $ui.ChkFilterUser.IsChecked = $true
         $ui.ChkHideBuiltIn.IsChecked = $true
-        foreach ($filterBox in @('ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterScheduledWithoutRules', 'ChkFilterNoDeployments', 'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned')) {
+        foreach ($filterBox in @('ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterScheduledWithoutRules', 'ChkFilterManualQuery', 'ChkFilterNoDeployments', 'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned')) {
             $ui[$filterBox].IsChecked = $false
         }
         Update-AuditFilter

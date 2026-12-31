@@ -72,20 +72,27 @@
                             <CheckBox x:Name="ChkFilterDevice" Content="Device collections" IsChecked="True" Margin="0,2,12,2" ToolTip="The type of the collection: User or Device. A collection can contain users or devices, but not both. Shows device collections." />
                             <CheckBox x:Name="ChkFilterUser" Content="User collections" IsChecked="True" ToolTip="The type of the collection: User or Device. A collection can contain users or devices, but not both. Shows user collections." />
                         </WrapPanel>
-                        <CheckBox x:Name="ChkHideBuiltIn" Content="Hide built-in collections" IsChecked="True" ToolTip="Whether the collection is built-in, or was created by an administrator (IsBuiltIn). The default Configuration Manager collections cannot be modified. You can't delete the collections that are built into Configuration Manager. Collection IDs that start with SMS are also protected from deletion." />
+                        <WrapPanel Orientation="Horizontal">
+                            <CheckBox Margin="0,2,12,2" x:Name="ChkHideBuiltIn" Content="Hide built-in collections" IsChecked="True" ToolTip="Whether the collection is built-in, or was created by an administrator (IsBuiltIn). The default Configuration Manager collections cannot be modified. You can't delete the collections that are built into Configuration Manager. Collection IDs that start with SMS are also protected from deletion." />
+                            <CheckBox x:Name="ChkFilterNoDeployments" Content="No deployments" ToolTip="No deployments: v_DeploymentSummary, which lists all deployments that are currently active at the site, has no deployment targeted to this collection." />
+                        </WrapPanel>
                         <CheckBox x:Name="ChkFilterEmpty" Content="Empty collections (0 members)" ToolTip="Empty Collections: Lists collections in your environment that have no members." />
-                        <CheckBox x:Name="ChkFilterIncremental" Content="Incremental updates" ToolTip="Use incremental updates for this collection: Select this option to periodically scan for and update only new or changed resources from the previous collection evaluation. This process is independent of a full collection evaluation. By default, incremental updates occur at 5-minute intervals." />
+                        <WrapPanel Orientation="Horizontal">
+                            <CheckBox Margin="0,2,12,2" x:Name="ChkFilterIncremental" Content="Incremental updates" ToolTip="Use incremental updates for this collection: Select this option to periodically scan for and update only new or changed resources from the previous collection evaluation. This process is independent of a full collection evaluation. By default, incremental updates occur at 5-minute intervals." />
+                            <CheckBox x:Name="ChkFilterOrphaned" Content="Cleanup candidate" ToolTip="Not built-in, 0 members, 0 deployments, not used as a limiting collection or in include/exclude membership rules by another collection, and all values known." />
+                        </WrapPanel>
                         <CheckBox x:Name="ChkFilterScheduledWithoutRules" ToolTip="Schedule a full update on this collection: Schedule a regular full evaluation of the collection membership. This collection has no query, include, or exclude membership rules. Use direct rules to choose the users or computers that you want to add to a collection. The membership doesn't change unless you remove a resource from Configuration Manager.">
                             <TextBlock Text="Scheduled full update without query or include/exclude rules" TextWrapping="Wrap" />
                         </CheckBox>
-                        <CheckBox x:Name="ChkFilterNoDeployments" Content="No deployments" ToolTip="No deployments: v_DeploymentSummary, which lists all deployments that are currently active at the site, has no deployment targeted to this collection." />
+                        <CheckBox x:Name="ChkFilterManualQuery" ToolTip="Query rule: Dynamically update the membership of a collection based on a query that Configuration Manager runs on a schedule. This collection has query rules, but neither Use incremental updates for this collection nor Schedule a full update on this collection is enabled. Manual (1): An administrator manually triggers a membership update in the Configuration Manager console with Update Membership or with the Invoke-CMCollectionUpdate cmdlet.">
+                            <TextBlock Text="Query rules without incremental or scheduled updates" TextWrapping="Wrap" />
+                        </CheckBox>
                         <CheckBox x:Name="ChkFilterNoDependents" ToolTip="No other collection uses this collection as its limiting collection or refers to it using include or exclude membership rules. Dependent collections are collections that the current collection limits, or that refer to the current collection using include or exclude rules.">
                             <TextBlock Text="Not used as limiting collection or by include/exclude membership rules" TextWrapping="Wrap" />
                         </CheckBox>
                         <CheckBox x:Name="ChkFilterNoAdmins" ToolTip="You assign collections to an administrative user. You can also assign collections to limit the administrative scope of the user or group. This collection is not assigned to any administrative user." >
                             <TextBlock Text="Not assigned to administrative users" TextWrapping="Wrap" />
                         </CheckBox>
-                        <CheckBox x:Name="ChkFilterOrphaned" Content="Cleanup candidate" ToolTip="Not built-in, 0 members, 0 deployments, not used as a limiting collection or in include/exclude membership rules by another collection, and all values known." />
                         <WrapPanel Margin="0,4,0,0">
                             <Button x:Name="BtnClearFilters" Content="Clear Filters" ToolTip="Clear the filters and restore the default: hide built-in collections." />
                             <Button x:Name="BtnSelectAll" Content="Select Filtered" ToolTip="Check all visible collections that are not built-in." />
@@ -291,7 +298,10 @@
             <TabControl x:Name="TabBottom" Grid.Row="3">
                 <TabItem Header="Selected Collection Details">
                   <DockPanel Margin="4">
-                    <TextBlock x:Name="TxtDetailScheduledWithoutRules" DockPanel.Dock="Top" Margin="2,0,2,6" TextWrapping="Wrap" ToolTip="Schedule a full update on this collection: Schedule a regular full evaluation of the collection membership. This collection has no query, include, or exclude membership rules. Use direct rules to choose the users or computers that you want to add to a collection. The membership doesn't change unless you remove a resource from Configuration Manager." />
+                    <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal">
+                        <TextBlock x:Name="TxtDetailScheduledWithoutRules" Margin="2,0,2,6" TextWrapping="Wrap" ToolTip="Schedule a full update on this collection: Schedule a regular full evaluation of the collection membership. This collection has no query, include, or exclude membership rules. Use direct rules to choose the users or computers that you want to add to a collection. The membership doesn't change unless you remove a resource from Configuration Manager." />
+                        <TextBlock x:Name="TxtDetailManualQuery" Margin="14,0,2,6" TextWrapping="Wrap" ToolTip="Query rule: Dynamically update the membership of a collection based on a query that Configuration Manager runs on a schedule. This collection has query rules, but neither Use incremental updates for this collection nor Schedule a full update on this collection is enabled. Manual (1): An administrator manually triggers a membership update in the Configuration Manager console with Update Membership or with the Invoke-CMCollectionUpdate cmdlet." />
+                    </WrapPanel>
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="1*" />

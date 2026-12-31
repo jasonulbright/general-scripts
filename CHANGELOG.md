@@ -5,6 +5,7 @@ All notable changes to General Scripts are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **ConfigMgr/CollectionAuditorGUI/** -- Added a filterable flag and collection details for device and user collections with query membership rules and Manual refresh type. Placed shorter sidebar filters in pairs to keep the sidebar height unchanged.
 - **ConfigMgr/CollectionAuditorGUI/** -- Added a filterable flag and collection details for device and user collections with scheduled full updates and no query, include, or exclude membership rules, and added **Remove scheduled updates** for checked flagged collections.
 - **ConfigMgr/CollectionAuditorGUI/** -- Replaced the collection type dropdown with **Device collections** and **User collections** checkboxes, and added **Remove incremental updates** for checked device collections.
 - **ConfigMgr/CollectionAuditorGUI/** -- Added an optional Mass Delete checkbox, off by default, to remove collections being deleted from the include and exclude membership rules of collections outside the delete plan.
