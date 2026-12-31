@@ -21,32 +21,74 @@ If PowerShell is running in MTA mode, the script relaunches itself in `-STA` mod
 
 Live logs appear in the **Log** tab while a run is active and are also written directly by the background worker to `%TEMP%\CollectionAuditorGui.log`. Long-running steps log a warning after 60 seconds, and **Cancel** stops the active runspace.
 
-## What it reads (SQL only, read-only)
+## SQL sources
 
-Loading the audit grid never calls ConfigMgr collection cmdlets (`Get-CMCollection` / `Get-CMDeviceCollection`). Every read is a read-only `SELECT` against the site database with explicit timeouts (`Connect Timeout=15`, `CommandTimeout=600`).
+**Verified:** All of these objects were present on a production Configuration Manager current branch site (Dec 2026).
 
-When the SQL connection opens, the tool checks `sys.objects` and `sys.columns` for the objects below and logs the columns it finds. If those catalog views cannot be read, it tries `INFORMATION_SCHEMA.COLUMNS`. Queries select only columns that exist. Microsoft Learn describes what each view contains but generally does not list every column, so the tool detects the columns on the connected site.
+Every query is a read-only `SELECT`. Microsoft does not support changes to the schema, structure, views, or objects in the site database made outside the SDK or the Configuration Manager product; see [Support policies for manual database changes](https://learn.microsoft.com/en-us/troubleshoot/mem/configmgr/setup-migrate-backup-recovery/support-policy-for-manual-database-changes).
 
-| Data | SQL source(s) | Microsoft Learn documentation | If unavailable or the query fails |
-|---|---|---|---|
-| Limiting collection, built-in collections, last change and last refresh | Primary: `v_Collections` (`CollectionID`, `CollectionName`, `LimitToCollectionID`, `IsBuiltIn`, `LastChangeTime`, `LastRefreshRequest`) | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Falls back to documented `v_Collection`; stops if neither collection view can be read |
-| Collection type, member count and refresh type | `v_Collection` (`CollectionType`, `MemberCount`, `RefreshType`, `LastMemberChangeTime`, `CollID`) | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) Uses corresponding columns from `v_Collections` if present; collections still missing data are marked Unknown and blocked from deletion; stops only if no collection has the value
-| Collection settings | `v_CollectionSettings` (all non-binary columns found, joined by `CollectionID`) | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Logs a warning; settings pane shows only collection times and built-in status |
-| Maintenance windows | `v_ServiceWindow` | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Logs a warning and adds a warning to the delete plan |
-| Query rules | `v_CollectionRuleQuery` | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Logs a warning; Query Rules pane stays empty |
-| Active deployments | `v_DeploymentSummary` | Documented ([Application management views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/application-management-views-configuration-manager)) | Logs a warning and adds a warning to the delete plan |
-| Admin-to-collection scope assignments | Primary: `V_CategoryPermissions` joined to `v_Admins` by `AdminID` | Documented ([Security views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/security-views-configuration-manager)) | Falls back to **undocumented** `vRBAC_Permissions`; if that also fails, deletion with admin scope stripping is blocked |
-| Admin security role names | `v_SecuredScopePermissions` joined to `v_Admins` by `AdminID` (or logon name); `v_Roles` supplies role names when the scope view contains only a role ID | Documented ([Security views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/security-views-configuration-manager)) | Logs a warning; admin assignments are still shown |
-| Admin scope fallback | `vRBAC_Permissions` | **Undocumented** | Used only if the documented admin scope views fail |
-| Include membership rules and exclude membership rules | First: `vSMS_CollectionDependencies`; second: `Collection_Rules` table | **Undocumented** | Uses whichever exists and can be read; if neither can be read, shows only limiting collection relationships and blocks deletion |
-| Console folder paths | `vSMS_Folders` + `vFolderMembers` (`ObjectType` `5000` Device, `5001` User) | **Undocumented** | Logs a warning; Folder column stays blank |
+At connect time, the auditor detects available objects and columns through `sys.objects` and `sys.columns`, and logs the columns it finds. If those catalog views cannot be read, it tries `INFORMATION_SCHEMA.COLUMNS`. Only columns that exist are selected. Where alternative column names are separated by "or", the first one found is used.
 
-Microsoft Learn's [Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager) page says `v_Collections` can be joined by `CollectionID`, but does not specify whether that column is numeric. The tool detects the key from the returned values and logs the join:
+| Object | Used for | Documentation | Primary or fallback | Columns read |
+|---|---|---|---|---|
+| `v_Collections` | Limiting collection, built-in collections, last change, and last re-evaluation; string and internal collection IDs | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Primary | `CollectionID`, `SiteID`, `CollID`, `CollectionName` or `Name`, `CollectionType`, `MemberCount`, `RefreshType`, `LastChangeTime`, `LastRefreshRequest`, `LastRefreshTime`, `LastMemberChangeTime`, `LimitToCollectionID`, `LimitToCollectionName`, `IsBuiltIn` |
+| `v_Collection` | Collection type, member count, refresh type, and last member change; supplies missing collection data | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Primary for collection type, member count, and refresh type; fallback for other collection data if v_Collections cannot be read | `CollectionID`, `CollID`, `Name` or `CollectionName`, `CollectionType`, `MemberCount`, `RefreshType`, `LastMemberChangeTime`, `LastRefreshTime`, `LimitToCollectionID`, `LimitToCollectionName`, `IsBuiltIn` |
+| `v_CollectionSettings` | Collection settings, joined by CollectionID | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Primary | All columns found, excluding binary, varbinary, image, timestamp, and rowversion columns |
+| `v_ServiceWindow` | Maintenance windows defined directly on a collection | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Primary | `CollectionID`, `Name` or `ServiceWindowName` or `WindowName`, `Description`, `StartTime`, `Duration`, `IsEnabled`, `ServiceWindowType` |
+| `v_CollectionRuleQuery` | Query rules | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Primary | `CollectionID`, `RuleName` or `Name` or `QueryName`, `QueryExpression` or `Query` |
+| `v_DeploymentSummary` | Active deployments | Documented ([Application management views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/application-management-views-configuration-manager)) | Primary | `CollectionID`, `SoftwareName` or `DeploymentName` or `Name`, `FeatureType`, `DeploymentIntent`, `DeploymentTime`, `AssignmentID`, `OfferID`, `PackageID` |
+| `V_CategoryPermissions` | Collections assigned to administrative users (CategoryTypeID = 1) | Documented ([Security views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/security-views-configuration-manager)) | Primary | `AdminID`, `CollectionID` or `CategoryID` or `ScopeID`, `CategoryTypeID` |
+| `v_Admins` | Administrative users' Windows accounts | Documented ([Security views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/security-views-configuration-manager)) | Primary | `AdminID`, `LogonName` or `UserName` or `Name` |
+| `v_SecuredScopePermissions` | Security roles of each administrative user | Documented ([Security views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/security-views-configuration-manager)) | Primary | `AdminID`, `LogonName` or `UserName`, `RoleName`, `RoleID` |
+| `v_Roles` | Security role names for role IDs in v_SecuredScopePermissions | Documented ([Security views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/security-views-configuration-manager)) | Primary | `RoleID` or `ID`, `RoleName` or `Name` |
+| `vRBAC_Permissions` | Collections assigned to administrative users and their security roles | Undocumented | Fallback if v_Admins or V_CategoryPermissions cannot be read, or if V_CategoryPermissions returns collection permissions but none match | `CollectionID` or `CategoryID`, `AdminID`, `LogonName`, `RoleName`, `CategoryTypeID` |
+| `vSMS_CollectionDependencies` | Include membership rules (RelationshipType = 2) and exclude membership rules (RelationshipType = 3) | Undocumented | Primary | `SourceCollectionID`, `DependentCollectionID`, `RelationshipType` |
+| `Collection_Rules` | Include membership rules (RuleType = 3) and exclude membership rules (RuleType = 4) | Undocumented | Fallback if vSMS_CollectionDependencies is missing, unreadable, or contains unmatched rules | `CollectionID`, `ReferencedCollectionID`, `RuleType` |
+| `vSMS_Folders` | Console folders for device collections and user collections (ObjectType 5000 and 5001) | Undocumented | Primary | `ContainerNodeID` or `FolderID`, `ParentContainerNodeID` or `ParentFolderID`, `ObjectType`, `Name` or `FolderName` |
+| `vFolderMembers` | Collections stored in each console folder | Undocumented | Primary | `InstanceKey` or `CollectionID`, `ContainerNodeID` or `FolderID`, `ObjectType` |
 
-- If `v_Collections.CollectionID` is numeric, it matches `v_Collections.SiteID` to `v_Collection.CollectionID`, and `v_Collections.CollectionID` to `v_Collection.CollID`. Community queries use `v_Collections.SiteID` as the string collection ID, such as `MCM00012` ([SCCM PowerShell](https://sccmpowershell.com/sql-all-collections-with-deployment-count)).
-- Otherwise, it matches `v_Collections.CollectionID` to `v_Collection.CollectionID`.
+### Joining v_Collections and v_Collection
 
-The grid always shows the string collection ID. `LimitToCollectionID` is normally the string ID ([example](https://sccmnotes.wordpress.com/2017/08/25/finding-all-collections-that-are-ultimately-limited-by-a-collection/)); numeric values are converted through the internal-to-string collection index.
+The two views are read separately and combined in the auditor. The join is detected at runtime from the returned values and written to the log.
+
+- When `v_Collections.CollectionID` is numeric, `v_Collections.SiteID` contains the string collection ID (for example, `ABC00012`) and `v_Collections.CollectionID` contains the internal numeric key. `v_Collections.SiteID` is matched to `v_Collection.CollectionID`. `v_Collections.CollectionID` is also matched to `v_Collection.CollID`, and is used to get the string ID if `SiteID` is unavailable.
+- Otherwise, `v_Collections.CollectionID` is matched to `v_Collection.CollectionID`.
+
+If the identifiers in the two views conflict, the collection is marked **Unknown** and blocked from deletion. The grid always shows the string collection ID. Numeric `LimitToCollectionID` values are converted to string collection IDs through the internal keys.
+
+### Check your site
+
+Run this query in SQL Server Management Studio against the site database. A NULL column means the object is missing.
+
+```sql
+SELECT n.ObjectName,
+       c.name AS ColumnName,
+       TYPE_NAME(c.user_type_id) AS DataType
+FROM (VALUES
+    (1, N'v_Collections'),
+    (2, N'v_Collection'),
+    (3, N'v_CollectionSettings'),
+    (4, N'v_ServiceWindow'),
+    (5, N'v_CollectionRuleQuery'),
+    (6, N'v_DeploymentSummary'),
+    (7, N'V_CategoryPermissions'),
+    (8, N'v_Admins'),
+    (9, N'v_SecuredScopePermissions'),
+    (10, N'v_Roles'),
+    (11, N'vRBAC_Permissions'),
+    (12, N'vSMS_CollectionDependencies'),
+    (13, N'Collection_Rules'),
+    (14, N'vSMS_Folders'),
+    (15, N'vFolderMembers')
+) AS n (SortOrder, ObjectName)
+LEFT JOIN sys.columns AS c
+    ON c.object_id = OBJECT_ID(N'dbo.' + n.ObjectName)
+ORDER BY n.SortOrder, c.column_id;
+```
+
+### Reading details
+
+Loading the audit grid never calls ConfigMgr collection cmdlets (`Get-CMCollection` / `Get-CMDeviceCollection`). SQL timeouts are `Connect Timeout=15` and `CommandTimeout=600`.
 
 If a collection is missing its member count, collection type, or limiting collection data, the affected flags show **Unknown**, the log prints one summary line, and the delete plan blocks that collection. A null limiting collection value in a column that was read is valid for a root collection. The audit stops only if no collection has a usable value for one of these fields; the error lists the views and columns found.
 
@@ -183,4 +225,4 @@ Startup prefill runs in the background, imports the `ConfigurationManager` modul
 
 ## Verification status
 
-This proof of concept has not been run on Windows, on Windows PowerShell 5.1, or against a live ConfigMgr site. Non-UI logic (audit flagging, deletion order, retry rounds, refusal rules, plan building, CSV export, adaptive SQL columns, SQL fallback handling, provider discovery, and XAML parsing) was tested with mocks on Linux.
+All SQL objects were present on a production Configuration Manager current branch site (Dec 2026); see [SQL sources](#sql-sources). Non-UI logic (audit flagging, deletion order, retry rounds, refusal rules, plan building, CSV export, adaptive SQL columns, SQL fallback handling, provider discovery, and XAML parsing) was tested with mocks on Linux.

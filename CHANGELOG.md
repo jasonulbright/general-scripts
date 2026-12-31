@@ -11,6 +11,7 @@ All notable changes to General Scripts are documented in this file.
 - **Dev/PSFuse/** -- an experiment. PSFuse combines a PowerShell pipeline into one compiled C# loop and runs the stock engine when it cannot. The folder has the source, 93 tests, the benchmark suite, 10 graphs and 7 example scripts.
 
 ### Changed
+- **ConfigMgr/CollectionAuditorGUI/** -- Added a SQL sources section to the README listing each SQL object and the columns read, with the collection view join and an SSMS query for checking a site.
 - **ConfigMgr/CollectionAuditorGUI/**, **ConfigMgr/CollectionCreatorGUI/** -- Removed disclaimers from tooltips and simplified the Cleanup candidate tooltip to state only its rule.
 - **ConfigMgr/CollectionAuditorGUI/**, **ConfigMgr/CollectionCreatorGUI/** -- Added tooltips based on Microsoft Learn wording, recorded their sources in the READMEs, and renamed audit flags, filters, and refresh types to use Configuration Manager terminology. `Orphaned` is now `Cleanup candidate`.
 - **ConfigMgr/CollectionAuditorGUI/** -- Fixed the audit stopping when `v_Collections` uses numeric collection IDs. The tool now detects how to join it to `v_Collection`, displays string collection IDs, and marks collections with partially missing data as Unknown instead of stopping.
