@@ -69,7 +69,7 @@
                         <RadioButton x:Name="RbAllVersions" GroupName="Mode" Content="One collection per app, all versions" IsChecked="True" Margin="0,2" ToolTip="Create one device collection per application and bitness, containing all discovered versions. Query rule: Dynamically update the membership of a collection based on a query that Configuration Manager runs on a schedule." />
                         <RadioButton x:Name="RbPerVersion" GroupName="Mode" Content="One collection per version" Margin="0,2,0,6" ToolTip="Create a separate device collection for each checked version, using the selected version comparison." />
                         <TextBlock Text="Comparison for per-version collections" />
-                        <ComboBox x:Name="CmbComparison" SelectedIndex="0" ToolTip="How this tool matches discovered versions: EQ is the checked version, LT is earlier versions, and GT is later versions.">
+                        <ComboBox x:Name="CmbComparison" SelectedIndex="0" ToolTip="How discovered versions are matched: EQ is the checked version, LT is earlier versions, and GT is later versions.">
                             <ComboBoxItem Content="EQ" />
                             <ComboBoxItem Content="LT" />
                             <ComboBoxItem Content="GT" />
@@ -81,11 +81,11 @@
                             <Border DockPanel.Dock="Left" Background="#F0F0F0" BorderBrush="#ABADB3" BorderThickness="1,1,0,1" Padding="5,2">
                                 <TextBlock x:Name="LblFolderRoot" Text="DeviceCollection\" VerticalAlignment="Center" Foreground="#444444" />
                             </Border>
-                            <TextBox x:Name="TxtFolder" Text="Inventory\.NET Runtimes" Margin="0" ToolTip="Enter a folder under DeviceCollection. In the console, nodes are sometimes organized into folders. This tool places each new collection in the specified folder." />
+                            <TextBox x:Name="TxtFolder" Text="Inventory\.NET Runtimes" Margin="0" ToolTip="Enter a folder under DeviceCollection. In the console, nodes are sometimes organized into folders. New collections are created in the specified folder." />
                         </DockPanel>
                         <TextBlock Text="Refresh every (days)" />
                         <TextBox x:Name="TxtRefreshDays" Text="7" ToolTip="Schedule a full update on this collection: Schedule a regular full evaluation of the collection membership. Enter the number of days between full evaluations." />
-                        <CheckBox x:Name="ChkDryRun" Content="Dry run (do not create or change anything)" IsChecked="True" Margin="0,4,0,6" ToolTip="Dry run is this tool's option. It reports what it would create, refresh, or deploy, and changes nothing." />
+                        <CheckBox x:Name="ChkDryRun" Content="Dry run (do not create or change anything)" IsChecked="True" Margin="0,4,0,6" ToolTip="Reports what would be created, refreshed, or deployed, and changes nothing." />
                         <WrapPanel>
                             <Button x:Name="BtnPreview" Content="Preview" ToolTip="Show the device collections and query rules that would be created for the checked applications. It makes no changes." />
                             <Button x:Name="BtnCreate" Content="Create collections" ToolTip="Create device collections for the checked applications. Collections are groupings of users or devices. Existing collections with the same name are skipped. If Dry run is checked, no changes are made." />
@@ -157,7 +157,7 @@
                     <DataGridTextColumn Header="App" Binding="{Binding AppName}" Width="220" IsReadOnly="True">
                         <DataGridTextColumn.HeaderStyle>
                             <Style TargetType="{x:Type DataGridColumnHeader}">
-                                <Setter Property="ToolTip" Value="The application name derived by this tool from the ARP display name, with the version and bitness removed." />
+                                <Setter Property="ToolTip" Value="The application name derived from the ARP display name, with the version and bitness removed." />
                                 <Setter Property="ToolTipService.ShowDuration" Value="60000" />
                             </Style>
                         </DataGridTextColumn.HeaderStyle>
@@ -173,7 +173,7 @@
                     <DataGridTextColumn Header="Bitness" Binding="{Binding Bitness}" Width="70" IsReadOnly="True">
                         <DataGridTextColumn.HeaderStyle>
                             <Style TargetType="{x:Type DataGridColumnHeader}">
-                                <Setter Property="ToolTip" Value="Whether the installed software is x86 or 64-bit. This tool keeps x86 and x64 software in separate collections." />
+                                <Setter Property="ToolTip" Value="Whether the installed software is x86 or 64-bit. x86 and x64 software are placed in separate collections." />
                                 <Setter Property="ToolTipService.ShowDuration" Value="60000" />
                             </Style>
                         </DataGridTextColumn.HeaderStyle>
@@ -212,7 +212,7 @@
                     <DataGridTextColumn Header="Comparison" Binding="{Binding Comparison}" Width="90">
                         <DataGridTextColumn.HeaderStyle>
                             <Style TargetType="{x:Type DataGridColumnHeader}">
-                                <Setter Property="ToolTip" Value="How this tool matches discovered versions: EQ is the checked version, LT is earlier versions, and GT is later versions." />
+                                <Setter Property="ToolTip" Value="How discovered versions are matched: EQ is the checked version, LT is earlier versions, and GT is later versions." />
                                 <Setter Property="ToolTipService.ShowDuration" Value="60000" />
                             </Style>
                         </DataGridTextColumn.HeaderStyle>

@@ -1153,22 +1153,22 @@ function Format-AuditorSetting {
 function Get-AuditorFlagToolTip {
     param([AllowEmptyCollection()][string[]]$Flags)
     $map = @{
-        'Built-in' = 'Whether the collection is built-in, or was created by an administrator (IsBuiltIn). Microsoft Learn lists the built-in collections that Configuration Manager includes by default, which cannot be modified. You can''t delete the collections that are built into Configuration Manager. This tool also protects collection IDs that start with SMS.'
-        'Cleanup candidate' = 'Cleanup candidate is this tool''s own rule, not a Microsoft term. A collection is a cleanup candidate only when: it is not built-in; it has 0 members; it has 0 deployments; no other collection uses it as a limiting collection or in an include membership rule or exclude membership rule; and all of these values are known, along with its collection ID and collection type. If another collection has an unknown limiting collection, or if deployments or membership rules could not be read, the collection is not marked as a cleanup candidate. Administrative users assigned to the collection are not considered.'
+        'Built-in' = 'Whether the collection is built-in, or was created by an administrator (IsBuiltIn). The default Configuration Manager collections cannot be modified. You can''t delete the collections that are built into Configuration Manager. Collection IDs that start with SMS are also protected from deletion.'
+        'Cleanup candidate' = 'Not built-in, 0 members, 0 deployments, not used as a limiting collection or in include/exclude membership rules by another collection, and all values known.'
         'Empty collection' = 'Empty Collections: Lists collections in your environment that have no members.'
         'Incremental updates' = 'Use incremental updates for this collection: Select this option to periodically scan for and update only new or changed resources from the previous collection evaluation. This process is independent of a full collection evaluation. By default, incremental updates occur at 5-minute intervals.'
         'No deployments' = 'No deployments: v_DeploymentSummary, which lists all deployments that are currently active at the site, has no deployment targeted to this collection.'
-        'Not used as limiting collection or by include/exclude membership rules' = 'No other collection uses this collection as its limiting collection or refers to it using include or exclude membership rules. Microsoft Learn defines dependent collections as "collections that the current collection limits, or that refer to the current collection using include or exclude rules."'
-        'Not assigned to administrative users' = 'You assign collections to an administrative user. You can also assign collections to limit the administrative scope of the user or group. This flag means the administrative user assignments read by this tool do not include this collection.'
-        'Maintenance windows' = 'Use maintenance windows to define when Configuration Manager can run impacting tasks on devices. This tool counts only maintenance windows defined directly on this collection.'
+        'Not used as limiting collection or by include/exclude membership rules' = 'No other collection uses this collection as its limiting collection or refers to it using include or exclude membership rules. Dependent collections are collections that the current collection limits, or that refer to the current collection using include or exclude rules.'
+        'Not assigned to administrative users' = 'You assign collections to an administrative user. You can also assign collections to limit the administrative scope of the user or group. This collection is not assigned to any administrative user.'
+        'Maintenance windows' = 'Use maintenance windows to define when Configuration Manager can run impacting tasks on devices. Includes only maintenance windows defined directly on this collection.'
         'Unknown (Member count)' = 'The member count could not be read. The delete plan blocks this collection.'
         'Unknown (Collection type)' = 'The collection type could not be read. The delete plan blocks this collection.'
         'Unknown (Collection ID)' = 'The collection identifiers in the two collection views conflict, or no string collection ID was found. The delete plan blocks this collection.'
         'Unknown (Limiting collection)' = 'The limiting collection data could not be read or resolved. The delete plan blocks this collection.'
-        'Unknown (References)' = 'This tool cannot determine whether another collection uses this collection as its limiting collection or refers to it in an include or exclude membership rule, because some limiting collection data or membership rules could not be read.'
-        'Unknown (Deployments)' = 'Deployments could not be read, so this tool cannot determine whether this collection has deployments.'
+        'Unknown (References)' = 'Cannot determine whether another collection uses this collection as its limiting collection or refers to it in an include or exclude membership rule, because some limiting collection data or membership rules could not be read.'
+        'Unknown (Deployments)' = 'Deployments could not be read, so it is unknown whether this collection has deployments.'
         'Unknown (Administrative users)' = 'The assignments of collections to administrative users could not be read.'
-        'Unknown (Cleanup candidate)' = 'This tool cannot determine whether this collection is a cleanup candidate because a required value is unknown. Cleanup candidate is this tool''s own rule, not a Microsoft term.'
+        'Unknown (Cleanup candidate)' = 'Cannot determine whether this collection is a cleanup candidate because a required value is unknown.'
     }
     $result = New-Object 'System.Collections.Generic.List[string]'
     foreach ($flag in $Flags) {

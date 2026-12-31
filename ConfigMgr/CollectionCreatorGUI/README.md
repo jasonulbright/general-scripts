@@ -100,8 +100,6 @@ SQL connections time out after 15 seconds. SQL queries time out after 600 second
 
 ## Tooltip sources
 
-The tooltips use wording from the Microsoft Learn pages below. The remaining text describes how this tool uses or displays that information. **None** means Microsoft Learn has no wording for that item; the tooltip describes this tool's own behavior.
-
 | Tooltip | Microsoft Learn source |
 |---|---|
 | Discover | [Asset intelligence views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/asset-intelligence-views-configuration-manager) |

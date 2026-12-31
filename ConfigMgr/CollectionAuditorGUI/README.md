@@ -72,7 +72,7 @@ Each collection is evaluated for the flags below. Hover over a Flags cell in the
 - **No deployments** -- 0 rows in `v_DeploymentSummary`
 - **Not used as limiting collection or by include/exclude membership rules** -- no other collection uses it as its limiting collection or references it in an include/exclude membership rule
 - **Not assigned to administrative users** -- the administrative user assignments read by this tool do not include this collection
-- **Cleanup candidate** -- this tool's own rule, not a Microsoft term (previously labeled `Orphaned`). The collection is not built-in, has 0 members, has 0 deployments, and is not used as a limiting collection or in an include/exclude membership rule by another collection, and all required values are known. Administrative user assignments are not considered. If deployments or include/exclude membership rules could not be read, or another collection has an unknown limiting collection, affected flags show **Unknown**.
+- **Cleanup candidate** -- The collection is not built-in, has 0 members, has 0 deployments, and is not used as a limiting collection or in an include/exclude membership rule by another collection, and all required values are known. Administrative user assignments are not considered. If deployments or include/exclude membership rules could not be read, or another collection has an unknown limiting collection, affected flags show **Unknown**.
 - **Maintenance windows** -- one or more maintenance windows are defined on the collection
 
 The banner above the grid shows the total number of incrementally updated collections against Microsoft's recommendation of **200** maximum ([Collections best practices](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/best-practices-for-collections)) and highlights the banner if the site exceeds 200.
@@ -102,8 +102,6 @@ All changes run in the background worker against the `"$($SiteCode):\"` drive us
 - **Export Plan / Results CSV** writes the current delete plan or execution results to UTF-8 CSV.
 
 ## Tooltip sources
-
-The tooltips use wording from the Microsoft Learn pages below. The remaining text describes how this tool uses or displays that information. **None** means Microsoft Learn has no wording for that item; the tooltip describes this tool's own behavior.
 
 | Tooltip | Microsoft Learn source |
 |---|---|

@@ -73,17 +73,17 @@
                             <ComboBoxItem Content="Device" />
                             <ComboBoxItem Content="User" />
                         </ComboBox>
-                        <CheckBox x:Name="ChkHideBuiltIn" Content="Hide built-in collections" IsChecked="True" ToolTip="Whether the collection is built-in, or was created by an administrator (IsBuiltIn). Microsoft Learn lists the built-in collections that Configuration Manager includes by default, which cannot be modified. You can't delete the collections that are built into Configuration Manager. This tool also protects collection IDs that start with SMS." />
+                        <CheckBox x:Name="ChkHideBuiltIn" Content="Hide built-in collections" IsChecked="True" ToolTip="Whether the collection is built-in, or was created by an administrator (IsBuiltIn). The default Configuration Manager collections cannot be modified. You can't delete the collections that are built into Configuration Manager. Collection IDs that start with SMS are also protected from deletion." />
                         <CheckBox x:Name="ChkFilterEmpty" Content="Empty collections (0 members)" ToolTip="Empty Collections: Lists collections in your environment that have no members." />
                         <CheckBox x:Name="ChkFilterIncremental" Content="Incremental updates" ToolTip="Use incremental updates for this collection: Select this option to periodically scan for and update only new or changed resources from the previous collection evaluation. This process is independent of a full collection evaluation. By default, incremental updates occur at 5-minute intervals." />
                         <CheckBox x:Name="ChkFilterNoDeployments" Content="No deployments" ToolTip="No deployments: v_DeploymentSummary, which lists all deployments that are currently active at the site, has no deployment targeted to this collection." />
-                        <CheckBox x:Name="ChkFilterNoDependents" ToolTip="No other collection uses this collection as its limiting collection or refers to it using include or exclude membership rules. Microsoft Learn defines dependent collections as &quot;collections that the current collection limits, or that refer to the current collection using include or exclude rules.&quot;">
+                        <CheckBox x:Name="ChkFilterNoDependents" ToolTip="No other collection uses this collection as its limiting collection or refers to it using include or exclude membership rules. Dependent collections are collections that the current collection limits, or that refer to the current collection using include or exclude rules.">
                             <TextBlock Text="Not used as limiting collection or by include/exclude membership rules" TextWrapping="Wrap" />
                         </CheckBox>
-                        <CheckBox x:Name="ChkFilterNoAdmins" ToolTip="You assign collections to an administrative user. You can also assign collections to limit the administrative scope of the user or group. This flag means the administrative user assignments read by this tool do not include this collection." >
+                        <CheckBox x:Name="ChkFilterNoAdmins" ToolTip="You assign collections to an administrative user. You can also assign collections to limit the administrative scope of the user or group. This collection is not assigned to any administrative user." >
                             <TextBlock Text="Not assigned to administrative users" TextWrapping="Wrap" />
                         </CheckBox>
-                        <CheckBox x:Name="ChkFilterOrphaned" Content="Cleanup candidate" ToolTip="Cleanup candidate is this tool's own rule, not a Microsoft term. A collection is a cleanup candidate only when: it is not built-in; it has 0 members; it has 0 deployments; no other collection uses it as a limiting collection or in an include membership rule or exclude membership rule; and all of these values are known, along with its collection ID and collection type. If another collection has an unknown limiting collection, or if deployments or membership rules could not be read, the collection is not marked as a cleanup candidate. Administrative users assigned to the collection are not considered." />
+                        <CheckBox x:Name="ChkFilterOrphaned" Content="Cleanup candidate" ToolTip="Not built-in, 0 members, 0 deployments, not used as a limiting collection or in include/exclude membership rules by another collection, and all values known." />
                         <WrapPanel Margin="0,4,0,0">
                             <Button x:Name="BtnClearFilters" Content="Clear Filters" ToolTip="Clear the filters and restore the default: hide built-in collections." />
                             <Button x:Name="BtnSelectAll" Content="Select Filtered" ToolTip="Check all visible collections that are not built-in." />
@@ -94,13 +94,13 @@
 
                 <GroupBox Header="Mass Delete">
                     <StackPanel>
-                        <CheckBox x:Name="ChkStripAdmins" IsChecked="True" ToolTip="Remove-CMCollectionFromAdministrativeUser removes a collection from administrative user. You can modify the administrative scope of an administrative user by adding or removing security roles, security scopes, and collections that are associated with the user. When this option is checked, this tool removes each collection from its administrative users before deleting the collection." >
+                        <CheckBox x:Name="ChkStripAdmins" IsChecked="True" ToolTip="Remove-CMCollectionFromAdministrativeUser removes a collection from administrative user. You can modify the administrative scope of an administrative user by adding or removing security roles, security scopes, and collections that are associated with the user. When this option is checked, each collection is removed from its administrative users before it is deleted." >
                             <TextBlock Text="Remove collection from administrative users" TextWrapping="Wrap" />
                         </CheckBox>
-                        <CheckBox x:Name="ChkIncludeExternal" IsChecked="False" ToolTip="Starting in version 2203, when you delete a collection, you can review and delete its dependent collections at the same time. Dependent collections are collections that the current collection limits, or that refer to the current collection using include or exclude rules. When checked, this tool adds those collections, and the collections that refer to them, to the delete plan. Built-in collections are never added.">
+                        <CheckBox x:Name="ChkIncludeExternal" IsChecked="False" ToolTip="Starting in version 2203, when you delete a collection, you can review and delete its dependent collections at the same time. Dependent collections are collections that the current collection limits, or that refer to the current collection using include or exclude rules. When checked, the delete plan also includes those collections and the collections that refer to them. Built-in collections are never added.">
                             <TextBlock Text="Also delete collections that use these as limiting collection or reference them in include/exclude membership rules" TextWrapping="Wrap" />
                         </CheckBox>
-                        <CheckBox x:Name="ChkDryRun" Content="Dry run (no changes made)" IsChecked="True" ToolTip="Dry run is this tool's option: it shows what would happen and makes no changes. Uncheck it only after reviewing the delete plan. Deleting in live mode uses the Configuration Manager cmdlets and deletes collections." />
+                        <CheckBox x:Name="ChkDryRun" Content="Dry run (no changes made)" IsChecked="True" ToolTip="Shows what would happen and makes no changes. Uncheck it only after reviewing the delete plan. Deleting in live mode uses the Configuration Manager cmdlets and deletes collections." />
                         <WrapPanel Margin="0,6,0,0">
                             <Button x:Name="BtnPreviewDelete" Content="Preview Delete Plan" ToolTip="Review the list of collections and any software deployments that the site will also remove. This button builds the delete plan for the checked collections and shows blockers, maintenance window warnings, and deletion order. It makes no changes." />
                             <Button x:Name="BtnDeleteChecked" Content="Delete Checked" ToolTip="Delete: Deletes the selected collection. You can't delete the collections that are built into Configuration Manager. This button builds a new delete plan for the checked collections and asks for confirmation. If Dry run is checked, no changes are made." />
@@ -175,7 +175,7 @@
                     <DataGridTextColumn Header="Folder" Binding="{Binding FolderPath}" IsReadOnly="True" Width="170">
                         <DataGridTextColumn.HeaderStyle>
                             <Style TargetType="{x:Type DataGridColumnHeader}">
-                                <Setter Property="ToolTip" Value="In the console, nodes are sometimes organized into folders. This tool shows the folder path without the DeviceCollection or UserCollection root. Folder paths are read from undocumented views; the path is blank if those views could not be read." />
+                                <Setter Property="ToolTip" Value="In the console, nodes are sometimes organized into folders. The folder path of the collection, without the DeviceCollection or UserCollection root." />
                                 <Setter Property="ToolTipService.ShowDuration" Value="60000" />
                             </Style>
                         </DataGridTextColumn.HeaderStyle>
@@ -205,7 +205,7 @@
                     <DataGridTextColumn Header="Last Re-evaluated" Binding="{Binding LastRefreshTime}" IsReadOnly="True" Width="130">
                         <DataGridTextColumn.HeaderStyle>
                             <Style TargetType="{x:Type DataGridColumnHeader}">
-                                <Setter Property="ToolTip" Value="The last time the collection was re-evaluated (LastRefreshRequest), from v_Collections. If that value is unavailable, this tool uses LastRefreshTime when it is available." />
+                                <Setter Property="ToolTip" Value="The last time the collection was re-evaluated (LastRefreshRequest), from v_Collections. If that value is unavailable, LastRefreshTime is shown when it is available." />
                                 <Setter Property="ToolTipService.ShowDuration" Value="60000" />
                             </Style>
                         </DataGridTextColumn.HeaderStyle>
@@ -253,7 +253,7 @@
                     <DataGridTextColumn Header="Maintenance Windows" Binding="{Binding MaintenanceWindowCount}" IsReadOnly="True" Width="145">
                         <DataGridTextColumn.HeaderStyle>
                             <Style TargetType="{x:Type DataGridColumnHeader}">
-                                <Setter Property="ToolTip" Value="Use maintenance windows to define when Configuration Manager can run impacting tasks on devices. This tool counts only maintenance windows defined directly on this collection." />
+                                <Setter Property="ToolTip" Value="Use maintenance windows to define when Configuration Manager can run impacting tasks on devices. Includes only maintenance windows defined directly on this collection." />
                                 <Setter Property="ToolTipService.ShowDuration" Value="60000" />
                             </Style>
                         </DataGridTextColumn.HeaderStyle>
@@ -261,7 +261,7 @@
                     <DataGridTextColumn Header="Flags" Binding="{Binding FlagsText}" IsReadOnly="True" Width="*">
                         <DataGridTextColumn.HeaderStyle>
                             <Style TargetType="{x:Type DataGridColumnHeader}">
-                                <Setter Property="ToolTip" Value="Audit flags for this collection. Hover over a Flags cell to read the definition of each flag on that collection.&#10;Cleanup candidate: it is not built-in; it has 0 members; it has 0 deployments; no other collection uses it as a limiting collection or in an include membership rule or exclude membership rule; and all of these values are known, along with its collection ID and collection type. If another collection has an unknown limiting collection, or if deployments or membership rules could not be read, the collection is not marked as a cleanup candidate. Administrative users assigned to the collection are not considered." />
+                                <Setter Property="ToolTip" Value="Audit flags for this collection. Hover over a Flags cell to read the definition of each flag on that collection.&#10;Cleanup candidate: Not built-in, 0 members, 0 deployments, not used as a limiting collection or in include/exclude membership rules by another collection, and all values known." />
                                 <Setter Property="ToolTipService.ShowDuration" Value="60000" />
                             </Style>
                         </DataGridTextColumn.HeaderStyle>
@@ -497,7 +497,7 @@
                             <DataGridTextColumn Header="#" Binding="{Binding Order}" Width="38">
                                 <DataGridTextColumn.HeaderStyle>
                                     <Style TargetType="{x:Type DataGridColumnHeader}">
-                                        <Setter Property="ToolTip" Value="Deletion order used by this tool. Collections are deleted before the collections they use as a limiting collection or refer to in include or exclude membership rules. Microsoft recommends that if you are deleting several collections, you do so one at a time, to allow database operations time to manage changes associated with the deletions." />
+                                        <Setter Property="ToolTip" Value="The order in which collections are deleted. Collections are deleted before the collections they use as a limiting collection or refer to in include or exclude membership rules. Microsoft recommends that if you are deleting several collections, you do so one at a time, to allow database operations time to manage changes associated with the deletions." />
                                         <Setter Property="ToolTipService.ShowDuration" Value="60000" />
                                     </Style>
                                 </DataGridTextColumn.HeaderStyle>
@@ -521,7 +521,7 @@
                             <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="135">
                                 <DataGridTextColumn.HeaderStyle>
                                     <Style TargetType="{x:Type DataGridColumnHeader}">
-                                        <Setter Property="ToolTip" Value="Whether you checked this collection yourself or this tool added it because it refers to another collection in the delete plan." />
+                                        <Setter Property="ToolTip" Value="Whether you checked this collection yourself or it was added because it refers to another collection in the delete plan." />
                                         <Setter Property="ToolTipService.ShowDuration" Value="60000" />
                                     </Style>
                                 </DataGridTextColumn.HeaderStyle>
@@ -553,7 +553,7 @@
                             <DataGridTextColumn Header="Blockers" Binding="{Binding BlockersText}" Width="220">
                                 <DataGridTextColumn.HeaderStyle>
                                     <Style TargetType="{x:Type DataGridColumnHeader}">
-                                        <Setter Property="ToolTip" Value="The reasons this tool will not delete the collection. You can't delete the collections that are built into Configuration Manager." />
+                                        <Setter Property="ToolTip" Value="The reasons the collection will not be deleted. You can't delete the collections that are built into Configuration Manager." />
                                         <Setter Property="ToolTipService.ShowDuration" Value="60000" />
                                     </Style>
                                 </DataGridTextColumn.HeaderStyle>
