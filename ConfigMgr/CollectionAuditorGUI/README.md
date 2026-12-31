@@ -150,6 +150,23 @@ Off by default. When checked, an outside collection that refers to a collection 
 - **Deletion order and retry rounds**: deletable collections are ordered topologically so a collection is deleted before the collections it references through its limiting collection or include/exclude membership rules. Any collection that fails is retried in up to 3 rounds, stopping early if a round makes no progress.
 - **Confirmation dialog**: before running, a confirmation dialog summarizes the exact counts of collections to delete, auto-added referencing collections, blocked/skipped items, admin scope assignments to strip, targeted deployments, and maintenance windows that will be removed.
 
+## Collection type filters
+
+**Device collections** and **User collections** are both checked by default. The grid shows the checked collection types. If both are unchecked, the grid shows no collections. Collections whose type is unknown are not shown.
+
+## Remove incremental updates
+
+**Remove incremental updates** opens a preview of the checked collections showing each collection, its current refresh type, and its resulting refresh type.
+
+| Current refresh type | Resulting refresh type |
+|---|---|
+| 6: Incremental updates and scheduled updates | 2: Periodic (Scheduled updates), keeping the existing schedule |
+| 4: Incremental updates only | 1: Manual, no schedule |
+
+User collections, built-in collections, and collections without incremental updates are skipped and listed in the log.
+
+The change uses [Set-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/set-cmcollection) with `-CollectionId` and `-RefreshType Periodic` or `Manual`. For a collection changing to Periodic, the existing `RefreshSchedule` is read before the change and checked afterward. Dry run logs the changes without making them. Errors are caught per collection, and the log ends with a summary. Successfully changed rows are updated in the grid.
+
 ## Export
 
 - **Export Audit CSV** writes the currently filtered audit grid to UTF-8 CSV.
@@ -161,7 +178,7 @@ Off by default. When checked, an outside collection that refers to a collection 
 |---|---|
 | Load Audit | [Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager) |
 | Cancel | None |
-| Collection type filter; GridAudit: Collection Type | [SMS_Collection server WMI class](https://learn.microsoft.com/en-us/intune/configmgr/develop/reference/core/clients/collections/sms_collection-server-wmi-class)<br>[How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| Device collections; User collections; GridAudit: Collection Type | [SMS_Collection server WMI class](https://learn.microsoft.com/en-us/intune/configmgr/develop/reference/core/clients/collections/sms_collection-server-wmi-class)<br>[How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
 | Hide built-in collections; Flag: Built-in | [Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)<br>[Introduction to collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/introduction-to-collections)<br>[Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
 | Empty collections (0 members); Flag: Empty collection | [Management insights](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/manage/management-insights) |
 | Incremental updates; Flag: Incremental updates | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
@@ -175,6 +192,7 @@ Off by default. When checked, an outside collection that refers to a collection 
 |  | [Remove-CMCollectionFromAdministrativeUser](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmcollectionfromadministrativeuser)<br>[Configure role-based administration](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/deploy/configure/configure-role-based-administration) |
 |  | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections)<br>[Collection evaluation](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/collection-evaluation) |
 | Remove from include/exclude membership rules of referencing collections; GridPlan: Membership Rules to Remove | [Remove-CMDeviceCollectionIncludeMembershipRule](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmdevicecollectionincludemembershiprule)<br>[Remove-CMDeviceCollectionExcludeMembershipRule](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmdevicecollectionexcludemembershiprule)<br>[Remove-CMUserCollectionIncludeMembershipRule](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmusercollectionincludemembershiprule)<br>[Remove-CMUserCollectionExcludeMembershipRule](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmusercollectionexcludemembershiprule) |
+| Remove incremental updates | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections)<br>[Set-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/set-cmcollection) |
 | Dry run (no changes made) | None |
 | Preview Delete Plan | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
 | Delete Checked | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections)<br>[Remove-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmcollection) |

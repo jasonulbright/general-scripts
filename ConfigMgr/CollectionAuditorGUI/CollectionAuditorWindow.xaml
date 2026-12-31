@@ -68,11 +68,10 @@
                         <TextBlock Text="Name, ID or folder contains" />
                         <TextBox x:Name="TxtNameFilter" />
                         <TextBlock Text="Collection type" />
-                        <ComboBox x:Name="CmbTypeFilter" SelectedIndex="0" ToolTip="The type of the collection: User or Device. A collection can contain users or devices, but not both. Shows Unknown if the collection type could not be read.">
-                            <ComboBoxItem Content="All" />
-                            <ComboBoxItem Content="Device" />
-                            <ComboBoxItem Content="User" />
-                        </ComboBox>
+                        <StackPanel Orientation="Horizontal">
+                            <CheckBox x:Name="ChkFilterDevice" Content="Device collections" IsChecked="True" Margin="0,2,12,2" ToolTip="The type of the collection: User or Device. A collection can contain users or devices, but not both. Shows device collections." />
+                            <CheckBox x:Name="ChkFilterUser" Content="User collections" IsChecked="True" ToolTip="The type of the collection: User or Device. A collection can contain users or devices, but not both. Shows user collections." />
+                        </StackPanel>
                         <CheckBox x:Name="ChkHideBuiltIn" Content="Hide built-in collections" IsChecked="True" ToolTip="Whether the collection is built-in, or was created by an administrator (IsBuiltIn). The default Configuration Manager collections cannot be modified. You can't delete the collections that are built into Configuration Manager. Collection IDs that start with SMS are also protected from deletion." />
                         <CheckBox x:Name="ChkFilterEmpty" Content="Empty collections (0 members)" ToolTip="Empty Collections: Lists collections in your environment that have no members." />
                         <CheckBox x:Name="ChkFilterIncremental" Content="Incremental updates" ToolTip="Use incremental updates for this collection: Select this option to periodically scan for and update only new or changed resources from the previous collection evaluation. This process is independent of a full collection evaluation. By default, incremental updates occur at 5-minute intervals." />
@@ -109,6 +108,10 @@
                             <Button x:Name="BtnDeleteChecked" Content="Delete Checked" ToolTip="Delete: Deletes the selected collection. You can't delete the collections that are built into Configuration Manager. This button builds a new delete plan for the checked collections and asks for confirmation. If Dry run is checked, no changes are made." />
                         </WrapPanel>
                     </StackPanel>
+                </GroupBox>
+
+                <GroupBox Header="Incremental updates">
+                    <Button x:Name="BtnRemoveIncremental" Content="Remove incremental updates" HorizontalAlignment="Left" ToolTip="Use incremental updates for this collection: Select this option to periodically scan for and update only new or changed resources from the previous collection evaluation. This process is independent of a full collection evaluation. By default, incremental updates occur at 5-minute intervals. Schedule a full update on this collection: Schedule a regular full evaluation of the collection membership. Removes incremental updates from the checked device collections. Incremental updates and scheduled updates become scheduled updates with the existing schedule. Incremental updates only become Manual, with no schedule. User collections and built-in collections are skipped." />
                 </GroupBox>
 
                 <GroupBox Header="Export">

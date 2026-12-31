@@ -2681,6 +2681,257 @@ function Get-AuditorSelectAllState {
     return $null
 }
 
+function Get-AuditorRefreshRemovalPlan {
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rows)
+    $changes = New-Object 'System.Collections.Generic.List[object]'
+    $skipped = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($row in $Rows) {
+        if ($null -eq $row) { continue }
+        $id = [string]$row.CollectionID
+        $name = [string]$row.Name
+        $type = Get-AuditorText $row 'CollectionType'
+        $refreshText = Get-AuditorText $row 'RefreshTypeCode'
+        $refresh = -1
+        [void][int]::TryParse($refreshText, [ref]$refresh)
+        $reason = ''
+        if ([bool]$row.IsBuiltIn -or $id.StartsWith('SMS', [System.StringComparison]::OrdinalIgnoreCase)) {
+            $reason = 'Built-in collection'
+        }
+        elseif ($type -eq 'User') {
+            $reason = 'User collection'
+        }
+        elseif ($type -ne 'Device') {
+            $reason = 'Collection type is unknown'
+        }
+        elseif ((Get-AuditorText $row 'UnknownFields') -match 'CollectionID') {
+            $reason = 'Collection ID is unresolved'
+        }
+        elseif ($refresh -notin @(4, 6)) {
+            $reason = 'Does not use incremental updates'
+        }
+        if ($reason) {
+            $skipped.Add([pscustomobject]@{ CollectionID = $id; Name = $name; Reason = $reason })
+            continue
+        }
+        if ($refresh -eq 6) {
+            $newCode = 2
+            $newType = 'Periodic'
+            $resultText = 'Periodic (Scheduled updates; keeps existing schedule)'
+        }
+        else {
+            $newCode = 1
+            $newType = 'Manual'
+            $resultText = 'Manual (no schedule)'
+        }
+        $changes.Add([pscustomobject]@{
+                CollectionID = $id
+                Name = $name
+                CurrentRefreshType = $refresh
+                CurrentRefreshTypeText = (ConvertTo-RefreshTypeText -RefreshType $refresh) + ' (' + $refresh + ')'
+                NewRefreshType = $newCode
+                NewRefreshTypeName = $newType
+                ResultingRefreshType = $resultText
+                Status = 'Planned'
+                Error = ''
+            })
+    }
+    return [pscustomobject]@{ Changes = $changes.ToArray(); Skipped = $skipped.ToArray() }
+}
+
+function Get-AuditorScheduleText {
+    param($Collection)
+    $schedule = Get-AuditorRowValue -Row $Collection -Name 'RefreshSchedule'
+    $entries = New-Object 'System.Collections.Generic.List[string]'
+    if ($null -eq $schedule) { return '' }
+    foreach ($token in @($schedule)) {
+        if ($null -eq $token) { continue }
+        $fields = [ordered]@{}
+        $properties = Get-AuditorRowValue -Row $token -Name 'Properties'
+        if ($properties -is [System.Collections.IDictionary]) {
+            foreach ($key in @($properties.Keys | Sort-Object)) {
+                $property = $properties[$key]
+                $value = $null
+                foreach ($accessor in @('ObjectValue', 'StringValue')) {
+                    $p = $property.PSObject.Properties[$accessor]
+                    if ($null -ne $p) {
+                        try { $value = $p.Value; break } catch { $value = $null }
+                    }
+                }
+                $fields[[string]$key] = [string]$value
+            }
+        }
+        foreach ($field in @('DayDuration','DaySpan','HourDuration','HourSpan','MinuteDuration','MinuteSpan','IsGMT','IsPeriodic','IsRecurFlag','StartTime','Day','DayOfWeek','ForNumberOfDays','MonthDay','WeekOrder')) {
+            if (-not $fields.Contains($field)) {
+                $v = Get-AuditorRowValue -Row $token -Name $field
+                if ($null -ne $v) { $fields[$field] = [string]$v }
+            }
+        }
+        if ($fields.Count -eq 0) {
+            $entries.Add([string]$token)
+        }
+        else {
+            $parts = New-Object 'System.Collections.Generic.List[string]'
+            foreach ($key in @($fields.Keys | Sort-Object)) { $parts.Add($key + '=' + $fields[$key]) }
+            $entries.Add(($parts -join ','))
+        }
+    }
+    return ($entries.ToArray() -join ';')
+}
+
+function Get-AuditorProviderDeviceCollection {
+    param([Parameter(Mandatory)][string]$Id)
+    $found = @(Get-CMDeviceCollection -Id $Id -ErrorAction Stop | Where-Object { $null -ne $_ })
+    if ($found.Count -ne 1) { throw ('Device collection {0} was not found.' -f $Id) }
+    $collection = $found[0]
+    $get = $collection.PSObject.Methods['Get']
+    if ($null -ne $get -and $collection.PSObject.Methods['Put']) {
+        $collection.Get()
+    }
+    return $collection
+}
+
+function Invoke-AuditorRefreshRemoval {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Plan,
+        [AllowEmptyCollection()][object[]]$Skipped = @(),
+        [switch]$DryRun
+    )
+    $changed = 0
+    $dry = 0
+    $failed = 0
+    foreach ($item in $Plan) {
+        if ($null -eq $item) { continue }
+        $id = [string]$item.CollectionID
+        try {
+            if ($id.StartsWith('SMS', [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Built-in collection cannot be modified.'
+            }
+            $expected = switch ([int]$item.CurrentRefreshType) {
+                6 { 2 }
+                4 { 1 }
+                default { throw ('Refresh type {0} does not use incremental updates.' -f $item.CurrentRefreshType) }
+            }
+            $name = if ($expected -eq 2) { 'Periodic' } else { 'Manual' }
+            if ([int]$item.NewRefreshType -ne $expected -or [string]$item.NewRefreshTypeName -ne $name) {
+                throw 'The planned refresh type does not match the current refresh type.'
+            }
+            if ($DryRun) {
+                $item.Status = 'DryRun'
+                $dry++
+                Write-AuditorLog ('DRY RUN: Would run Set-CMCollection -CollectionId {0} -RefreshType {1}. {2}: {3} -> {4}.' -f $id, $name, $item.Name, $item.CurrentRefreshTypeText, $item.ResultingRefreshType)
+                continue
+            }
+
+            $current = Get-AuditorProviderDeviceCollection -Id $id
+            if ((Get-AuditorText $current 'CollectionType') -ne '2') { throw 'The collection is not a device collection.' }
+            if ((Get-AuditorText $current 'RefreshType') -ne [string]$item.CurrentRefreshType) {
+                throw ('Refresh type changed since the audit (now {0}); reload the audit.' -f (Get-AuditorText $current 'RefreshType'))
+            }
+            $beforeSchedule = Get-AuditorScheduleText -Collection $current
+            $originalSchedules = Get-AuditorRowValue -Row $current -Name 'RefreshSchedule'
+
+            Write-AuditorLog -Stage -Message ('Removing incremental updates from {0} ({1}).' -f $item.Name, $id)
+            Set-CMCollection -CollectionId $id -RefreshType $name -ErrorAction Stop
+            $item.Status = 'Changed'
+
+            try {
+                $after = Get-AuditorProviderDeviceCollection -Id $id
+                if ((Get-AuditorText $after 'RefreshType') -ne [string]$expected) {
+                    throw ('The collection now has refresh type {0}.' -f (Get-AuditorText $after 'RefreshType'))
+                }
+                if ($expected -eq 2) {
+                    $afterSchedule = Get-AuditorScheduleText -Collection $after
+                    if ($afterSchedule -ne $beforeSchedule) {
+                        $afterProperty = $null
+                        $afterProperties = Get-AuditorRowValue -Row $after -Name 'Properties'
+                        if ($null -ne $afterProperties) {
+                            $afterProperty = Get-AuditorRowValue -Row $afterProperties -Name 'RefreshSchedule'
+                            if ($null -eq $afterProperty -and $afterProperties -isnot [System.Collections.IDictionary]) {
+                                try { $afterProperty = $afterProperties['RefreshSchedule'] } catch { $afterProperty = $null }
+                            }
+                        }
+                        $beforeProperties = Get-AuditorRowValue -Row $current -Name 'Properties'
+                        $beforeProperty = $null
+                        if ($null -ne $beforeProperties) {
+                            try { $beforeProperty = $beforeProperties['RefreshSchedule'] } catch { $beforeProperty = $null }
+                        }
+                        if ($null -ne $afterProperty -and $null -ne $beforeProperty -and $null -ne $after.PSObject.Methods['Put']) {
+                            $afterProperty.ObjectArrayValue = $beforeProperty.ObjectArrayValue
+                            $after.Put()
+                            $restored = Get-AuditorProviderDeviceCollection -Id $id
+                            if ((Get-AuditorScheduleText -Collection $restored) -ne $beforeSchedule) {
+                                throw 'The existing refresh schedule changed and could not be restored.'
+                            }
+                            Write-AuditorLog ('Restored the existing refresh schedule for {0} ({1}).' -f $item.Name, $id)
+                        }
+                        elseif ($null -ne $originalSchedules -and @($originalSchedules).Count -eq 1) {
+                            Set-CMCollection -CollectionId $id -RefreshType Periodic -RefreshSchedule @($originalSchedules)[0] -ErrorAction Stop
+                            $restored = Get-AuditorProviderDeviceCollection -Id $id
+                            if ((Get-AuditorScheduleText -Collection $restored) -ne $beforeSchedule) {
+                                throw 'The existing refresh schedule changed and could not be restored.'
+                            }
+                            Write-AuditorLog ('Restored the existing refresh schedule for {0} ({1}).' -f $item.Name, $id)
+                        }
+                        else {
+                            throw 'The existing refresh schedule changed.'
+                        }
+                    }
+                }
+            }
+            catch {
+                $item.Status = 'Changed; verification failed'
+                throw $_
+            }
+            $changed++
+            Write-AuditorLog ('Changed {0} ({1}): {2} -> {3}.' -f $item.Name, $id, $item.CurrentRefreshTypeText, $item.ResultingRefreshType)
+        }
+        catch {
+            $failed++
+            if ($item.Status -ne 'Changed; verification failed') { $item.Status = 'Failed' }
+            $item.Error = Get-AuditorExceptionMessage -Exception $_.Exception
+            Write-AuditorLog ('ERROR removing incremental updates from {0} ({1}): {2}' -f $item.Name, $id, $item.Error)
+        }
+    }
+    $skipCount = @(@($Skipped) | Where-Object { $null -ne $_ }).Count
+    $summary = if ($DryRun) {
+        ('Remove incremental updates dry run: {0} would change, {1} skipped, {2} failed.' -f $dry, $skipCount, $failed)
+    }
+    else {
+        ('Remove incremental updates: {0} changed, {1} skipped, {2} failed.' -f $changed, $skipCount, $failed)
+    }
+    Write-AuditorLog $summary
+    return [pscustomobject]@{
+        Changed = $changed
+        DryRun = $dry
+        Failed = $failed
+        Skipped = $skipCount
+        Summary = $summary
+        Plan = $Plan
+    }
+}
+
+function ConvertTo-AuditorUpdatedRefresh {
+    param([Parameter(Mandatory)]$AuditData, [AllowEmptyCollection()][object[]]$Plan = @())
+    $updates = @{}
+    foreach ($item in $Plan) {
+        if ($null -ne $item -and [string]$item.Status -like 'Changed*') {
+            $updates[[string]$item.CollectionID] = [int]$item.NewRefreshType
+        }
+    }
+    foreach ($row in @($AuditData.Rows)) {
+        if ($null -eq $row -or -not $updates.ContainsKey([string]$row.CollectionID)) { continue }
+        $newType = [int]$updates[[string]$row.CollectionID]
+        $row.RefreshTypeCode = $newType
+        $row.RefreshTypeText = ConvertTo-RefreshTypeText -RefreshType $newType
+        $row.IsIncremental = $false
+        $row.RefreshTypeToolTip = Get-AuditorRefreshToolTip -RefreshType $newType
+        $remaining = @(@(([string]$row.FlagsText) -split ', ') | Where-Object { $_ -and $_ -ne 'Incremental updates' })
+        $row.FlagsText = $remaining -join ', '
+        $row.FlagsToolTip = Get-AuditorFlagToolTip -Flags ([string[]]$remaining)
+    }
+    $AuditData.IncrementalCount = @(@($AuditData.Rows) | Where-Object { $null -ne $_ -and $_.IsIncremental }).Count
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 $initialDrive = Get-DiscoveryDrive
@@ -2715,7 +2966,7 @@ $window = [System.Windows.Markup.XamlReader]::Load($reader)
 $ui = @{}
 foreach ($name in @(
         'BarProgress', 'TxtStatus', 'TxtSiteCode', 'TxtSqlServer', 'TxtDatabase', 'TxtProvider',
-        'BtnLoadAudit', 'BtnCancel', 'TxtNameFilter', 'CmbTypeFilter',
+        'BtnLoadAudit', 'BtnCancel', 'TxtNameFilter', 'ChkFilterDevice', 'ChkFilterUser', 'BtnRemoveIncremental',
         'ChkHideBuiltIn', 'ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterNoDeployments',
         'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned',
         'BtnClearFilters', 'BtnSelectAll', 'BtnSelectNone', 'ChkSelectAllHeader',
@@ -2823,7 +3074,8 @@ function Update-AuditFilter {
     if ($null -ne $debounceTimer) { $debounceTimer.Stop() }
     $script:filterState = @{
         Text = [string]$ui.TxtNameFilter.Text
-        Type = if ($null -ne $ui.CmbTypeFilter.SelectedItem) { [string]$ui.CmbTypeFilter.SelectedItem.Content } else { 'All' }
+        Device = [bool]$ui.ChkFilterDevice.IsChecked
+        User = [bool]$ui.ChkFilterUser.IsChecked
         HideBuiltIn = [bool]$ui.ChkHideBuiltIn.IsChecked
         OnlyEmpty = [bool]$ui.ChkFilterEmpty.IsChecked
         OnlyIncremental = [bool]$ui.ChkFilterIncremental.IsChecked
@@ -2841,7 +3093,8 @@ function Update-AuditFilter {
         if ($null -eq $item) { return $false }
         $f = $script:filterState
         if ($f.HideBuiltIn -and $item.IsBuiltIn) { return $false }
-        if ($f.Type -ne 'All' -and [string]$item.CollectionType -ne $f.Type) { return $false }
+        $collectionType = [string]$item.CollectionType
+        if (-not (($collectionType -eq 'Device' -and $f.Device) -or ($collectionType -eq 'User' -and $f.User))) { return $false }
         if ($f.OnlyEmpty -and -not $item.IsEmpty) { return $false }
         if ($f.OnlyIncremental -and -not $item.IsIncremental) { return $false }
         if ($f.OnlyNoDeploys -and -not $item.NoDeployments) { return $false }
@@ -3112,7 +3365,7 @@ $script:worker = {
 
                 $State.Result = Read-FullCollectionAudit -SqlServer $Job.SqlServer -DatabaseName $Job.DatabaseName
             }
-            elseif ($kind -eq 'Delete') {
+            elseif ($kind -in @('Delete', 'Refresh')) {
                 if (-not $provider) {
                     Write-AuditorLog -Stage -Message 'Discovering the SMS Provider.'
                     $provider = [string](Get-DiscoveredProvider -ProviderMachineName '' -SqlServer $sql -SessionProvider (Get-AuditorJobValue -Job $Job -Key 'SessionProvider'))
@@ -3131,7 +3384,12 @@ $script:worker = {
                 if (-not [bool]$Job.DryRun) {
                     Connect-CmDrive -SiteCode $Job.SiteCode -Provider $Job.Provider
                 }
-                $State.Result = Invoke-CollectionDeletePlan -Plan $Job.Plan -StripAdminScopes:([bool]$Job.StripAdminScopes) -DryRun:([bool]$Job.DryRun)
+                if ($kind -eq 'Refresh') {
+                    $State.Result = Invoke-AuditorRefreshRemoval -Plan @($Job.Plan) -Skipped @($Job.Skipped) -DryRun:([bool]$Job.DryRun)
+                }
+                else {
+                    $State.Result = Invoke-CollectionDeletePlan -Plan $Job.Plan -StripAdminScopes:([bool]$Job.StripAdminScopes) -DryRun:([bool]$Job.DryRun)
+                }
             }
         }
         Write-AuditorLog ('{0} worker finished.' -f $Job.Kind)
@@ -3147,7 +3405,7 @@ $script:worker = {
 
 function Set-AuditorBusy {
     param([bool]$Busy)
-    foreach ($name in @('BtnLoadAudit', 'BtnPreviewDelete', 'BtnDeleteChecked', 'BtnExportAudit', 'BtnExportPlan')) {
+    foreach ($name in @('BtnLoadAudit', 'BtnPreviewDelete', 'BtnDeleteChecked', 'BtnRemoveIncremental', 'BtnExportAudit', 'BtnExportPlan')) {
         $ui[$name].IsEnabled = -not $Busy
     }
     $ui.BtnCancel.IsEnabled = $Busy
@@ -3198,9 +3456,9 @@ function Start-UiWork {
         Write-UiLog ('Ignoring {0} click: {1} is already in progress (step: {2}).' -f $Job.Kind, $script:work.Job.Kind, $script:work.State.Step)
         return
     }
-    if ([string]$Job.Kind -eq 'Delete') {
+    if ([string]$Job.Kind -in @('Delete', 'Refresh')) {
         foreach ($old in @($script:cancelledWork)) {
-            if ([string]$old.Job.Kind -eq 'Delete') {
+            if ([string]$old.Job.Kind -in @('Delete', 'Refresh')) {
                 Write-UiLog 'The cancelled delete run is still stopping. Wait for it to stop before starting another delete.'
                 return
             }
@@ -3265,6 +3523,9 @@ function Stop-UiWork {
         Write-UiLog ('Cancel requested, but stop signaled an error: {0}' -f $_.Exception.Message)
     }
     [void]$script:cancelledWork.Add($work)
+    if ([string]$work.Job.Kind -eq 'Refresh' -and -not [bool]$work.Job.DryRun) {
+        Write-UiLog 'Load Audit to read the current refresh types from the site.'
+    }
     Set-AuditorBusy -Busy $false
     Set-UiStatus -Text ('Cancelled {0}.' -f $work.Job.Kind)
 }
@@ -3303,6 +3564,9 @@ function Complete-UiWork {
             Set-AuditorFilledField -Name 'TxtProvider' -Value $state.Connection.Provider
         }
         if ($state.ErrorMsg) {
+            if ([string]$work.Job.Kind -eq 'Refresh' -and -not [bool]$work.Job.DryRun) {
+                Write-UiLog 'Load Audit to read the current refresh types from the site.'
+            }
             Write-UiLog ('Stopped: {0}' -f $state.ErrorMsg)
             Set-UiStatus -Text ('Stopped: {0}' -f $state.ErrorMsg)
             return
@@ -3339,6 +3603,16 @@ function Complete-UiWork {
                 $elapsed = $state.Watch.Elapsed.TotalSeconds
                 Set-UiStatus -Text ('Loaded {0} collections in {1:N1} s.' -f $script:auditRows.Count, $elapsed)
                 Write-UiLog ('Loaded {0} collections ({1} with incremental updates, {2} cleanup candidates) in {3:N1} s.' -f $script:auditRows.Count, $script:auditData.IncrementalCount, $script:auditData.OrphanedCount, $elapsed)
+            }
+            'Refresh' {
+                $summary = $state.Result
+                ConvertTo-AuditorUpdatedRefresh -AuditData $script:auditData -Plan @($summary.Plan)
+                Update-AuditFilter
+                Show-SelectedCollectionDetails
+                Set-UiStatus -Text ([string]$summary.Summary)
+                if ([int]$summary.Failed -gt 0) {
+                    Write-UiLog 'Some collections failed. Load Audit to read the current refresh types from the site.'
+                }
             }
             'Delete' {
                 $summary = $state.Result
@@ -3431,17 +3705,97 @@ $ui.TxtNameFilter.Add_KeyDown({
             $e.Handled = $true
         }
     })
-$ui.CmbTypeFilter.Add_SelectionChanged({ Update-AuditFilter })
+foreach ($typeFilter in @('ChkFilterDevice', 'ChkFilterUser')) {
+    $ui[$typeFilter].Add_Checked({ Update-AuditFilter })
+    $ui[$typeFilter].Add_Unchecked({ Update-AuditFilter })
+}
 
 $ui.BtnClearFilters.Add_Click({
         $script:filterDebounceTimer.Stop()
         $ui.TxtNameFilter.Text = ''
-        $ui.CmbTypeFilter.SelectedIndex = 0
+        $ui.ChkFilterDevice.IsChecked = $true
+        $ui.ChkFilterUser.IsChecked = $true
         $ui.ChkHideBuiltIn.IsChecked = $true
         foreach ($filterBox in @('ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterNoDeployments', 'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned')) {
             $ui[$filterBox].IsChecked = $false
         }
         Update-AuditFilter
+    })
+
+$ui.BtnRemoveIncremental.Add_Click({
+        if ($null -eq $script:auditData) {
+            Write-UiLog 'Load the audit before removing incremental updates.'
+            return
+        }
+        if ($null -ne $script:work) {
+            Write-UiLog 'Wait for the current operation to finish before removing incremental updates.'
+            return
+        }
+        $rows = @($script:auditData.Rows | Where-Object { $_.Selected })
+        if ($rows.Count -eq 0) {
+            Write-UiLog 'Check at least one device collection before removing incremental updates.'
+            return
+        }
+        $plan = Get-AuditorRefreshRemovalPlan -Rows $rows
+        foreach ($skip in @($plan.Skipped)) {
+            if ($null -eq $skip) { continue }
+            Write-UiLog ('SKIP {0} ({1}): {2}.' -f $skip.Name, $skip.CollectionID, $skip.Reason)
+        }
+        if (@($plan.Changes).Count -eq 0) {
+            Write-UiLog 'No checked device collections have incremental updates that can be removed.'
+            Set-UiStatus -Text 'No checked device collections to change. See the Log tab for skipped collections.'
+            return
+        }
+
+        $dryRun = [bool]$ui.ChkDryRun.IsChecked
+        $previewXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Remove incremental updates" Width="1100" Height="550"
+        WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13">
+  <DockPanel Margin="10">
+    <TextBlock x:Name="TxtPreview" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,8"/>
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+      <Button x:Name="BtnApply" MinWidth="90" Padding="10,4" Margin="0,0,6,0"/>
+      <Button x:Name="BtnCancelPreview" Content="Cancel" IsCancel="True" MinWidth="90" Padding="10,4"/>
+    </StackPanel>
+    <DataGrid x:Name="GridPreview" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False">
+      <DataGrid.Columns>
+        <DataGridTextColumn Header="Collection ID" Binding="{Binding CollectionID}" Width="110"/>
+        <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
+        <DataGridTextColumn Header="Current refresh type" Binding="{Binding CurrentRefreshTypeText}" Width="250"/>
+        <DataGridTextColumn Header="Resulting refresh type" Binding="{Binding ResultingRefreshType}" Width="320"/>
+      </DataGrid.Columns>
+    </DataGrid>
+  </DockPanel>
+</Window>
+"@
+        $dialog = [System.Windows.Markup.XamlReader]::Parse($previewXaml)
+        $dialog.Owner = $window
+        $mode = if ($dryRun) { 'DRY RUN (no changes will be made)' } else { 'LIVE (changes via ConfigMgr provider)' }
+        $dialog.FindName('TxtPreview').Text = ('{0}. Device collections to change: {1}. Skipped: {2} (see Log tab).' -f $mode, @($plan.Changes).Count, @($plan.Skipped).Count)
+        $dialog.FindName('GridPreview').ItemsSource = @($plan.Changes)
+        $apply = $dialog.FindName('BtnApply')
+        $apply.Content = if ($dryRun) { 'Run dry run' } else { 'Apply' }
+        $script:refreshPreviewDialog = $dialog
+        $apply.Add_Click({ $script:refreshPreviewDialog.DialogResult = $true })
+        $accepted = $dialog.ShowDialog()
+        $script:refreshPreviewDialog = $null
+        if ($accepted -ne $true) {
+            Write-UiLog 'Remove incremental updates cancelled at preview.'
+            return
+        }
+
+        Start-UiWork -Job @{
+            Kind = 'Refresh'
+            SiteCode = $ui.TxtSiteCode.Text.Trim()
+            SqlServer = $ui.TxtSqlServer.Text.Trim()
+            DatabaseName = $ui.TxtDatabase.Text.Trim()
+            Provider = $ui.TxtProvider.Text.Trim()
+            Plan = @($plan.Changes)
+            Skipped = @($plan.Skipped)
+            DryRun = $dryRun
+        }
     })
 
 $ui.BtnSelectAll.Add_Click({
