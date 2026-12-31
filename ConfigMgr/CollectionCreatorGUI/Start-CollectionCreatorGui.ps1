@@ -1321,6 +1321,8 @@ function Update-SelectAllHeader {
 }
 
 function Update-GridFilter {
+    $debounceTimer = Get-Variable -Name filterDebounceTimer -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -ne $debounceTimer) { $debounceTimer.Stop() }
     $script:nameFilterText = [string]$ui.TxtNameFilter.Text
     $script:versionFilterText = [string]$ui.TxtVersionFilter.Text
     if ($null -eq $script:view) {
@@ -1928,8 +1930,34 @@ $ui.BtnDiscover.Add_Click({
         }
     })
 
-$ui.TxtNameFilter.Add_TextChanged({ Update-GridFilter })
-$ui.TxtVersionFilter.Add_TextChanged({ Update-GridFilter })
+$script:filterDebounceTimer = New-Object -TypeName 'System.Windows.Threading.DispatcherTimer'
+$script:filterDebounceTimer.Interval = [TimeSpan]::FromMilliseconds(350)
+$script:filterDebounceTimer.Add_Tick({
+        $script:filterDebounceTimer.Stop()
+        Update-GridFilter
+    })
+$ui.TxtNameFilter.Add_TextChanged({
+        $script:filterDebounceTimer.Stop()
+        $script:filterDebounceTimer.Start()
+    })
+$ui.TxtNameFilter.Add_KeyDown({
+        $e = $args[1]
+        if ($e.Key -eq [System.Windows.Input.Key]::Enter) {
+            Update-GridFilter
+            $e.Handled = $true
+        }
+    })
+$ui.TxtVersionFilter.Add_TextChanged({
+        $script:filterDebounceTimer.Stop()
+        $script:filterDebounceTimer.Start()
+    })
+$ui.TxtVersionFilter.Add_KeyDown({
+        $e = $args[1]
+        if ($e.Key -eq [System.Windows.Input.Key]::Enter) {
+            Update-GridFilter
+            $e.Handled = $true
+        }
+    })
 
 $ui.BtnSelectAll.Add_Click({
         $script:updatingHeaderCheck = $true
@@ -2091,6 +2119,7 @@ $window.Add_ContentRendered({
     })
 
 $window.Add_Closing({
+        $script:filterDebounceTimer.Stop()
         if ($null -ne $script:work) { Stop-UiWork }
     })
 

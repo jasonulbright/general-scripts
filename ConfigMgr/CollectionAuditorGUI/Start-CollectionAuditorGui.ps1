@@ -2610,6 +2610,8 @@ function Update-SelectAllHeader {
 }
 
 function Update-AuditFilter {
+    $debounceTimer = Get-Variable -Name filterDebounceTimer -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -ne $debounceTimer) { $debounceTimer.Stop() }
     $script:filterState = @{
         Text = [string]$ui.TxtNameFilter.Text
         Type = if ($null -ne $ui.CmbTypeFilter.SelectedItem) { [string]$ui.CmbTypeFilter.SelectedItem.Content } else { 'All' }
@@ -3203,10 +3205,27 @@ foreach ($filterBox in @('ChkHideBuiltIn', 'ChkFilterEmpty', 'ChkFilterIncrement
     $ui[$filterBox].Add_Checked({ Update-AuditFilter })
     $ui[$filterBox].Add_Unchecked({ Update-AuditFilter })
 }
-$ui.TxtNameFilter.Add_TextChanged({ Update-AuditFilter })
+$script:filterDebounceTimer = New-Object -TypeName 'System.Windows.Threading.DispatcherTimer'
+$script:filterDebounceTimer.Interval = [TimeSpan]::FromMilliseconds(350)
+$script:filterDebounceTimer.Add_Tick({
+        $script:filterDebounceTimer.Stop()
+        Update-AuditFilter
+    })
+$ui.TxtNameFilter.Add_TextChanged({
+        $script:filterDebounceTimer.Stop()
+        $script:filterDebounceTimer.Start()
+    })
+$ui.TxtNameFilter.Add_KeyDown({
+        $e = $args[1]
+        if ($e.Key -eq [System.Windows.Input.Key]::Enter) {
+            Update-AuditFilter
+            $e.Handled = $true
+        }
+    })
 $ui.CmbTypeFilter.Add_SelectionChanged({ Update-AuditFilter })
 
 $ui.BtnClearFilters.Add_Click({
+        $script:filterDebounceTimer.Stop()
         $ui.TxtNameFilter.Text = ''
         $ui.CmbTypeFilter.SelectedIndex = 0
         $ui.ChkHideBuiltIn.IsChecked = $true
@@ -3438,6 +3457,7 @@ $window.Add_ContentRendered({
     })
 
 $window.Add_Closing({
+        $script:filterDebounceTimer.Stop()
         if ($null -ne $script:work) { Stop-UiWork }
     })
 
