@@ -25,14 +25,31 @@ Live logs appear in the **Log** tab while a run is active and are also written d
 
 Loading the audit grid never calls ConfigMgr collection cmdlets (`Get-CMCollection` / `Get-CMDeviceCollection`). Every read is a read-only `SELECT` against the site database with explicit timeouts (`Connect Timeout=15`, `CommandTimeout=600`).
 
-| Data | SQL View(s) | Confirmed on Microsoft Learn? | If the query fails |
-|------|-------------|-------------------------------|--------------------|
-| Collections, type, member count, refresh type, last refresh / member change, limiting collection | `v_Collection` | Yes ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Retries without `LastRefreshTime` if that column is missing; otherwise stops and logs the error |
-| Query rules | `v_CollectionRuleQuery` | Yes ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Logs a warning; Query Rules pane stays empty |
-| Active deployments | `v_DeploymentSummary` | Yes ([Application management views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/application-management-views-configuration-manager)) | Logs a warning; deployment counts stay 0 |
-| Collection dependencies (Limiting, Include, Exclude) | `vSMS_CollectionDependencies` | Not listed on the Learn SQL views page; mirrors the documented [`SMS_CollectionDependencies` WMI class](https://learn.microsoft.com/en-us/intune/configmgr/develop/reference/core/clients/collections/sms_collectiondependencies-server-wmi-class) (`RelationshipType`: `1` Limiting, `2` Include, `3` Exclude) | Logs a warning and falls back to deriving Limiting relationships from `v_Collection.LimitToCollectionID` (Include/Exclude links will not be shown) |
-| RBAC admin-to-collection scope assignments | Primary: `vRBAC_Permissions` + `v_Admins` (`CategoryTypeID = 1`). Fallback: `V_CategoryPermissions` + `v_Admins` (`CategoryTypeID = 1`) | `v_Admins` and `V_CategoryPermissions` are confirmed on Learn ([Security views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/security-views-configuration-manager)). `vRBAC_Permissions` is not listed on that Learn page | Falls back from `vRBAC_Permissions` to `V_CategoryPermissions` + `v_Admins`; if both fail, logs a warning and admin counts stay 0 |
-| Console folder paths | `vSMS_Folders` + `vFolderMembers` (`ObjectType` `5000` Device, `5001` User) | Not listed on the Learn SQL views pages | Logs a warning; Folder column stays blank |
+When the SQL connection opens, the tool checks `sys.objects` and `sys.columns` for the objects below and logs the columns it finds. If those catalog views cannot be read, it tries `INFORMATION_SCHEMA.COLUMNS`. Queries select only columns that exist. Microsoft Learn describes what each view contains but generally does not list every column, so the tool detects the columns on the connected site.
+
+| Data | SQL source(s) | Microsoft Learn documentation | If unavailable or the query fails |
+|---|---|---|---|
+| Limiting collection, built-in collections, last change and last refresh | Primary: `v_Collections` (`CollectionID`, `CollectionName`, `LimitToCollectionID`, `IsBuiltIn`, `LastChangeTime`, `LastRefreshRequest`) | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Falls back to documented `v_Collection`; stops if neither collection view can be read |
+| Collection type, member count and refresh type | `v_Collection` (`CollectionType`, `MemberCount`, `RefreshType`, `LastMemberChangeTime`, `CollID`) | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Uses corresponding columns from `v_Collections` if present; otherwise stops to avoid incorrect audit flags |
+| Collection settings | `v_CollectionSettings` (all non-binary columns found, joined by `CollectionID`) | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Logs a warning; settings pane shows only collection times and built-in status |
+| Maintenance windows | `v_ServiceWindow` | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Logs a warning and adds a warning to the delete plan |
+| Query rules | `v_CollectionRuleQuery` | Documented ([Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)) | Logs a warning; Query Rules pane stays empty |
+| Active deployments | `v_DeploymentSummary` | Documented ([Application management views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/application-management-views-configuration-manager)) | Logs a warning and adds a warning to the delete plan |
+| Admin-to-collection scope assignments | Primary: `V_CategoryPermissions` joined to `v_Admins` by `AdminID` | Documented ([Security views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/security-views-configuration-manager)) | Falls back to **undocumented** `vRBAC_Permissions`; if that also fails, deletion with admin scope stripping is blocked |
+| Admin security role names | `v_SecuredScopePermissions` joined to `v_Admins` by `AdminID` (or logon name); `v_Roles` supplies role names when the scope view contains only a role ID | Documented ([Security views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/security-views-configuration-manager)) | Logs a warning; admin assignments are still shown |
+| Admin scope fallback | `vRBAC_Permissions` | **Undocumented** | Used only if the documented admin scope views fail |
+| Include membership rules and exclude membership rules | First: `vSMS_CollectionDependencies`; second: `Collection_Rules` table | **Undocumented** | Uses whichever exists and can be read; if neither can be read, shows only limiting collection relationships and blocks deletion |
+| Console folder paths | `vSMS_Folders` + `vFolderMembers` (`ObjectType` `5000` Device, `5001` User) | **Undocumented** | Logs a warning; Folder column stays blank |
+
+Built-in collections are those with `v_Collections.IsBuiltIn` set. Collection IDs starting with `SMS` are also protected as a secondary check. If `LastChangeTime` is not available, the last-change column uses a modification-time column from `v_CollectionSettings` when one exists.
+
+`V_CategoryPermissions` lists permissions for each object type on each collection. The tool matches its collection identifier to the audited collections and, when `CategoryTypeID` exists, uses `CategoryTypeID = 1`. Role names come from all security roles listed for that administrator in `v_SecuredScopePermissions`, because that view lists each user's security roles rather than tying them to one collection.
+
+For include membership rules and exclude membership rules, `vSMS_CollectionDependencies` corresponds to the [`SMS_CollectionDependencies` WMI class](https://learn.microsoft.com/en-us/intune/configmgr/develop/reference/core/clients/collections/sms_collectiondependencies-server-wmi-class): `RelationshipType` `2` is an include membership rule and `3` is an exclude membership rule. Its limiting collection rows (`1`) are ignored in favor of the documented collection views. If this view is missing or cannot be read, the tool reads `Collection_Rules`: `RuleType` is `1` Direct, `2` Query, `3` Include, or `4` Exclude. Only types `3` and `4` are read. `Collection_Rules.CollectionID` joins to `v_Collection.CollID`, and `ReferencedCollectionID` is matched to the referenced collection's `CollectionID` or internal `CollID`. See the [HTMD community query](https://www.anoopcnair.com/sccm-report-include-membership-collection-rule/). Undocumented sources can change between Configuration Manager versions and are labeled **undocumented** in the log.
+
+Microsoft Learn's [Collection evaluation](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/collection-evaluation) page defines dependent collections: "Dependent collections are collections that the current collection limits, or that refer to the current collection using include or exclude rules." This tool refers to those references by their Configuration Manager names: **limiting collection**, **include membership rule**, and **exclude membership rule** (as in `Get-CMCollectionIncludeMembershipRule` and `Get-CMCollectionExcludeMembershipRule`).
+
+The **Selected Collection Details** tab shows the selected collection's limiting collection and the other collections that use it as their limiting collection or reference it in include/exclude membership rules. Its inner tabs show query rules, maintenance windows defined directly on the selected collection, and collection settings.
 
 Folder paths are displayed relative to the root (without a `DeviceCollection\` or `UserCollection\` prefix), for example `Inventory\.NET Runtimes`.
 
@@ -43,9 +60,10 @@ Each collection is evaluated for:
 - **Empty** -- `MemberCount -eq 0`
 - **Incremental enabled** -- `RefreshType` is `4` (Incremental) or `6` (Incremental + Periodic)
 - **No deployments** -- 0 rows in `v_DeploymentSummary`
-- **No dependents** -- 0 collections that limit to, include, or exclude it
+- **Not referenced by collections** -- no other collection uses it as its limiting collection or references it in an include/exclude membership rule
 - **Not referenced by any admin** -- 0 admin users scoped to it
-- **Looks orphaned** -- not built-in (`SMS*`), empty, no deployments, and no dependents
+- **Looks orphaned** -- not built-in (neither `IsBuiltIn` nor an `SMS` collection ID), empty, no deployments, and not referenced by another collection
+- **Maintenance window** -- one or more maintenance windows are defined on the collection
 
 The banner above the grid shows the total number of incrementally updated collections against Microsoft's recommendation of **200** maximum ([Collections best practices](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/best-practices-for-collections)) and highlights the banner if the site exceeds 200.
 
@@ -58,13 +76,15 @@ All changes run in the background worker against the `"$($SiteCode):\"` drive us
 1. **Strip admin scope assignments** (checked by default): calls `Remove-CMCollectionFromAdministrativeUser -CollectionId <ID> -UserName <LogonName> -Force` (or `-UserId <AdminID>` when no logon name is present) for each unique admin scoped to a collection being deleted.
 2. **Delete collections**: calls `Remove-CMCollection -Id <ID> -Force` one collection at a time, per Microsoft Learn guidance ([How to Delete a Collection](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/clients/collections/how-to-delete-a-collection)). Deleting a collection in ConfigMgr also removes deployments targeted to that collection; those deployments are listed in the Delete Plan, the confirmation dialog, and the log.
 
-### Safety rules and dependency ordering
+### Safety rules and deletion order
 
 - **Dry run is on by default.** Uncheck **Dry run (no changes made)** only after reviewing the **Delete Plan / Results** tab.
-- **Built-in collections (`SMS*`) are always refused.**
-- **External dependents block deletion** unless **Include external dependent collections** is explicitly checked, in which case non-built-in external dependents are transitively added to the plan and labeled `Auto-added dependent`.
-- **Dependency ordering and retry rounds**: deletable collections are ordered topologically so dependents are deleted before the collections they depend on. Any collection that fails is retried in up to 3 rounds, stopping early if a round makes no progress.
-- **Confirmation dialog**: before running, a confirmation dialog summarizes the exact counts of collections to delete, auto-added external dependents, blocked/skipped items, admin scope assignments to strip, and targeted deployments that will be removed.
+- **Built-in collections are always refused.** `v_Collections.IsBuiltIn` is the primary check; IDs starting with `SMS` remain protected as well.
+- **Maintenance windows produce a warning, not a blocker.** The delete plan, confirmation dialog, log, and plan CSV show maintenance windows defined on the collection.
+- **Missing include/exclude membership rule data blocks deletion.** If neither membership rule source can be read, the plan blocks deletion. If admin scope assignments cannot be read, deletion is blocked while **Strip admin scope assignments** is checked.
+- **Collections referenced by other collections outside the plan are blocked.** This applies when another collection uses the selected collection as its limiting collection or references it in an include/exclude membership rule. Check **Also delete collections that use these as limiting collection or reference them in include/exclude membership rules** to add those non-built-in collections transitively; they are labeled `Auto-added referencing collection`.
+- **Deletion order and retry rounds**: deletable collections are ordered topologically so a collection is deleted before the collections it references through its limiting collection or include/exclude membership rules. Any collection that fails is retried in up to 3 rounds, stopping early if a round makes no progress.
+- **Confirmation dialog**: before running, a confirmation dialog summarizes the exact counts of collections to delete, auto-added referencing collections, blocked/skipped items, admin scope assignments to strip, targeted deployments, and maintenance windows that will be removed.
 
 ## Export
 
@@ -82,4 +102,4 @@ Startup prefill runs in the background, imports the `ConfigurationManager` modul
 
 ## Verification status
 
-This proof of concept has not been run on Windows, on Windows PowerShell 5.1, or against a live ConfigMgr site. Non-UI logic (audit flagging, dependency ordering, retry rounds, refusal rules, plan building, CSV export, SQL fallback handling, provider discovery, and XAML parsing) was tested with mocks on Linux.
+This proof of concept has not been run on Windows, on Windows PowerShell 5.1, or against a live ConfigMgr site. Non-UI logic (audit flagging, deletion order, retry rounds, refusal rules, plan building, CSV export, adaptive SQL columns, SQL fallback handling, provider discovery, and XAML parsing) was tested with mocks on Linux.

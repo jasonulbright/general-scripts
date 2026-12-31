@@ -5,13 +5,15 @@
     and performs mass cleanup through ConfigMgr provider cmdlets.
 
 .DESCRIPTION
-    Reads collections, folder paths, query rules, deployments, dependencies, and RBAC
+    Reads collections, collection settings, maintenance windows, folder paths, query rules,
+    deployments, limiting collection relationships, include and exclude membership rules, and RBAC
     admin-to-collection scope assignments directly from the ConfigMgr site database
     (read-only SQL). Never writes to the database.
 
     Mass deletion uses only Configuration Manager provider cmdlets:
     Remove-CMCollectionFromAdministrativeUser and Remove-CMCollection.
-    Built-in collections (SMS*) and collections with external dependents are protected.
+    Built-in collections and collections referenced as a limiting collection or by include/exclude
+    membership rules outside the delete plan are protected.
 
 .EXAMPLE
     .\Start-CollectionAuditorGui.ps1
@@ -113,20 +115,6 @@ function Get-AuditorExceptionMessage {
     return ($messages -join ' -> ')
 }
 
-function Test-AuditorInvalidColumn {
-    param($Exception, [Parameter(Mandatory)][string]$ColumnName)
-    $current = $Exception
-    while ($null -ne $current) {
-        if ($current -is [System.Data.SqlClient.SqlException] -and $current.Number -eq 207) {
-            if ([string]::IsNullOrWhiteSpace($ColumnName) -or $current.Message.IndexOf($ColumnName, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                return $true
-            }
-        }
-        $current = $current.InnerException
-    }
-    return $false
-}
-
 function Get-AuditorConnectionString {
     param([Parameter(Mandatory)][string]$SqlServer, [Parameter(Mandatory)][string]$DatabaseName)
     return "Server=$SqlServer;Database=$DatabaseName;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Connect Timeout=15;"
@@ -158,6 +146,7 @@ function Open-AuditorSqlConnection {
     try {
         $connection.Open()
         Write-AuditorLog ('SQL connection opened in {0:N1} s.' -f $watch.Elapsed.TotalSeconds)
+        Initialize-AuditorSchema -Connection $connection
         return $connection
     }
     catch {
@@ -217,9 +206,9 @@ function ConvertTo-DeploymentIntentText {
 function ConvertTo-RelationshipTypeText {
     param([int]$RelationshipType)
     switch ($RelationshipType) {
-        1 { return 'Limiting' }
-        2 { return 'Include' }
-        3 { return 'Exclude' }
+        1 { return 'Limiting collection' }
+        2 { return 'Include membership rule' }
+        3 { return 'Exclude membership rule' }
         default { return ('Type {0}' -f $RelationshipType) }
     }
 }
@@ -249,168 +238,433 @@ function Format-AuditTimestamp {
     return ([string]$Value).Trim()
 }
 
-function Get-AuditCollectionsSql {
-    param([switch]$WithoutLastRefreshTime)
-    if ($WithoutLastRefreshTime) {
-        return @"
-SELECT
-    CollectionID,
-    Name,
-    CollectionType,
-    MemberCount,
-    RefreshType,
-    LastMemberChangeTime,
-    CAST(NULL AS datetime) AS LastRefreshTime,
-    LimitToCollectionID,
-    LimitToCollectionName
-FROM v_Collection
-ORDER BY Name
-"@
+function Get-AuditorRowValue {
+    param($Row, [string]$Name)
+    if ($null -eq $Row) { return $null }
+    if ($Row -is [System.Collections.IDictionary]) {
+        if ($Row.Contains($Name)) { return $Row[$Name] }
+        return $null
     }
-    return @"
-SELECT
-    CollectionID,
-    Name,
-    CollectionType,
-    MemberCount,
-    RefreshType,
-    LastMemberChangeTime,
-    LastRefreshTime,
-    LimitToCollectionID,
-    LimitToCollectionName
-FROM v_Collection
-ORDER BY Name
+    $p = $Row.PSObject.Properties[$Name]
+    if ($null -ne $p) { return $p.Value }
+    return $null
+}
+
+function Get-AuditorText {
+    param($Row, [string]$Name)
+    $v = Get-AuditorRowValue -Row $Row -Name $Name
+    if ($null -eq $v -or $v -is [System.DBNull]) { return '' }
+    return ([string]$v).Trim()
+}
+
+function Get-AuditorInt {
+    param($Row, [string]$Name)
+    $v = Get-AuditorRowValue -Row $Row -Name $Name
+    if ($null -eq $v -or $v -is [System.DBNull] -or [string]$v -eq '') { return 0 }
+    return [int]$v
+}
+
+function Invoke-AuditorSql {
+    param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string]$Query)
+    if ($Query -notmatch '^\s*(SELECT|WITH)\b' -or $Query -match ';\s*\S') {
+        throw 'Only a single read-only SELECT query is allowed.'
+    }
+    $cmd = $null
+    $reader = $null
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    try {
+        $cmd = New-AuditorSqlCommand -Connection $Connection -Query $Query -CommandTimeout 600
+        $reader = $cmd.ExecuteReader()
+        while ($reader.Read()) {
+            $row = @{}
+            for ($i = 0; $i -lt $reader.FieldCount; $i++) {
+                $v = $reader.GetValue($i)
+                if ($v -is [System.DBNull]) { $v = $null }
+                $row[$reader.GetName($i)] = $v
+            }
+            $rows.Add($row)
+        }
+    }
+    finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+        if ($null -ne $cmd) { $cmd.Dispose() }
+    }
+    return [pscustomobject]@{ Rows = $rows.ToArray() }
+}
+
+function Initialize-AuditorSchema {
+    param([Parameter(Mandatory)]$Connection)
+    $names = @(
+        'v_Collections', 'v_Collection', 'v_CollectionSettings', 'v_ServiceWindow',
+        'v_CollectionRuleQuery', 'v_DeploymentSummary',
+        'V_CategoryPermissions', 'v_Admins', 'v_SecuredScopePermissions', 'v_Roles', 'vRBAC_Permissions',
+        'vSMS_CollectionDependencies', 'Collection_Rules', 'vSMS_Folders', 'vFolderMembers'
+    )
+    $list = (@($names | ForEach-Object { "'" + $_ + "'" }) -join ', ')
+    Write-AuditorLog -Stage -Message 'Checking available SQL objects and columns in sys.objects and sys.columns.'
+    $query = @"
+SELECT o.name AS ObjectName, o.type_desc AS ObjectType, c.name AS ColumnName, t.name AS DataType
+FROM sys.objects o
+LEFT JOIN sys.columns c ON c.object_id = o.object_id
+LEFT JOIN sys.types t ON t.user_type_id = c.user_type_id
+WHERE o.schema_id = SCHEMA_ID(N'dbo')
+  AND o.name IN ($list)
+ORDER BY o.name, c.column_id
 "@
+    try {
+        $result = Invoke-AuditorSql -Connection $Connection -Query $query
+    }
+    catch {
+        Write-AuditorLog ('WARNING: Could not read sys.objects/sys.columns: {0}. Trying INFORMATION_SCHEMA.COLUMNS.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
+        $query = @"
+SELECT TABLE_NAME AS ObjectName, '' AS ObjectType, COLUMN_NAME AS ColumnName, DATA_TYPE AS DataType
+FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_SCHEMA = N'dbo'
+  AND TABLE_NAME IN ($list)
+ORDER BY TABLE_NAME, ORDINAL_POSITION
+"@
+        $result = Invoke-AuditorSql -Connection $Connection -Query $query
+    }
+
+    $schema = @{}
+    foreach ($name in $names) {
+        $schema[$name] = [pscustomobject]@{
+            Exists = $false
+            Columns = (New-Object 'System.Collections.Generic.List[string]')
+        }
+    }
+    foreach ($row in $result.Rows) {
+        $object = Get-AuditorText $row 'ObjectName'
+        if (-not $schema.ContainsKey($object)) { continue }
+        $schema[$object].Exists = $true
+        $column = Get-AuditorText $row 'ColumnName'
+        $type = Get-AuditorText $row 'DataType'
+        if ($column -and $type -notin @('binary', 'varbinary', 'image', 'timestamp', 'rowversion')) {
+            $schema[$object].Columns.Add($column)
+        }
+    }
+    $undocumented = @('Collection_Rules', 'vSMS_CollectionDependencies', 'vSMS_Folders', 'vFolderMembers', 'vRBAC_Permissions')
+    foreach ($name in $names) {
+        $mark = if ($undocumented -contains $name) { ' (undocumented)' } else { ' (documented)' }
+        if ($schema[$name].Exists) {
+            Write-AuditorLog ('SQL object {0}{1}: {2}' -f $name, $mark, ($schema[$name].Columns -join ', '))
+        }
+        else {
+            Write-AuditorLog ('SQL object {0}{1}: not found or not visible to this account.' -f $name, $mark)
+        }
+    }
+    $script:auditorSchema = $schema
+}
+
+function Test-AuditorObject {
+    param([Parameter(Mandatory)][string]$Name)
+    $schema = Get-Variable -Name auditorSchema -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $schema) { throw 'SQL schema has not been checked.' }
+    return ($schema.ContainsKey($Name) -and [bool]$schema[$Name].Exists)
+}
+
+function Get-AuditorColumn {
+    param([Parameter(Mandatory)][string]$View, [Parameter(Mandatory)][string[]]$Candidates)
+    if (-not (Test-AuditorObject -Name $View)) { return '' }
+    foreach ($candidate in $Candidates) {
+        foreach ($column in $script:auditorSchema[$View].Columns) {
+            if ($column -eq $candidate) { return [string]$column }
+        }
+    }
+    return ''
+}
+
+function ConvertTo-AuditorSqlName {
+    param([Parameter(Mandatory)][string]$Name)
+    return ('[' + $Name.Replace(']', ']]') + ']')
+}
+
+function Read-AuditorView {
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [Parameter(Mandatory)][string]$View,
+        [System.Collections.IDictionary]$Fields,
+        [string[]]$Required = @(),
+        [switch]$All,
+        [switch]$Undocumented,
+        [string]$FilterField = '',
+        [int[]]$FilterValues = @(),
+        [switch]$Distinct
+    )
+    if (-not (Test-AuditorObject -Name $View)) {
+        throw ('{0} was not found or is not visible to this account.' -f $View)
+    }
+    $select = New-Object 'System.Collections.Generic.List[string]'
+    $resolved = @{}
+    if ($All) {
+        foreach ($column in $script:auditorSchema[$View].Columns) {
+            $select.Add((ConvertTo-AuditorSqlName -Name $column))
+        }
+    }
+    else {
+        foreach ($field in $Fields.Keys) {
+            $column = Get-AuditorColumn -View $View -Candidates ([string[]]@($Fields[$field]))
+            if ($column) {
+                $resolved[$field] = $column
+                $select.Add(('{0} AS {1}' -f (ConvertTo-AuditorSqlName -Name $column), (ConvertTo-AuditorSqlName -Name $field)))
+            }
+            elseif ($Required -contains $field) {
+                throw ('{0} has none of the required columns for {1}: {2}.' -f $View, $field, (@($Fields[$field]) -join ', '))
+            }
+        }
+    }
+    if ($select.Count -eq 0) { throw ('No readable columns were found in {0}.' -f $View) }
+    $prefix = if ($Distinct) { 'SELECT DISTINCT ' } else { 'SELECT ' }
+    $query = $prefix + ($select -join ', ') + ' FROM [dbo].' + (ConvertTo-AuditorSqlName -Name $View)
+    if ($FilterField) {
+        if (-not $resolved.ContainsKey($FilterField)) { throw ('Cannot filter {0} by {1}.' -f $View, $FilterField) }
+        $query += ' WHERE ' + (ConvertTo-AuditorSqlName -Name $resolved[$FilterField]) + ' IN (' + ($FilterValues -join ', ') + ')'
+    }
+    $mark = if ($Undocumented) { ' (undocumented)' } else { '' }
+    Write-AuditorLog -Stage -Message ('Reading {0}{1}.' -f $View, $mark)
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $result = Invoke-AuditorSql -Connection $Connection -Query $query
+    Write-AuditorLog ('Read {0} rows from {1}{2} in {3:N1} s.' -f @($result.Rows).Count, $View, $mark, $watch.Elapsed.TotalSeconds)
+    return $result
 }
 
 function Read-AuditCollections {
     param([Parameter(Mandatory)]$Connection)
-    $rows = New-Object 'System.Collections.Generic.List[object]'
-    $query = Get-AuditCollectionsSql
-    Write-AuditorLog -Stage -Message 'Reading collections from v_Collection.'
-    $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    $cmd = $null
-    $reader = $null
+    $primary = @()
+    $supplement = @()
+    $primaryOk = $false
+    $supplementOk = $false
     try {
-        try {
-            $cmd = New-AuditorSqlCommand -Connection $Connection -Query $query -CommandTimeout 600
-            $reader = $cmd.ExecuteReader()
+        $fields = [ordered]@{
+            CollectionID = @('CollectionID')
+            Name = @('CollectionName', 'Name')
+            CollectionType = @('CollectionType')
+            MemberCount = @('MemberCount')
+            RefreshType = @('RefreshType')
+            LastChangeTime = @('LastChangeTime')
+            LastRefreshRequest = @('LastRefreshRequest')
+            LastRefreshTime = @('LastRefreshTime')
+            LastMemberChangeTime = @('LastMemberChangeTime')
+            LimitToCollectionID = @('LimitToCollectionID')
+            LimitToCollectionName = @('LimitToCollectionName')
+            IsBuiltIn = @('IsBuiltIn')
+            CollID = @('CollID')
+            SiteID = @('SiteID')
         }
-        catch {
-            if (-not (Test-AuditorInvalidColumn -Exception $_.Exception -ColumnName 'LastRefreshTime')) { throw }
-            if ($null -ne $cmd) { $cmd.Dispose(); $cmd = $null }
-            Write-AuditorLog 'v_Collection has no LastRefreshTime column; retrying with LastMemberChangeTime only.'
-            $cmd = New-AuditorSqlCommand -Connection $Connection -Query (Get-AuditCollectionsSql -WithoutLastRefreshTime) -CommandTimeout 600
-            $reader = $cmd.ExecuteReader()
+        $primary = @((Read-AuditorView -Connection $Connection -View 'v_Collections' -Fields $fields -Required @('CollectionID')).Rows)
+        $primaryOk = $true
+    }
+    catch {
+        Write-AuditorLog ('WARNING: Could not read v_Collections: {0}. Falling back to documented v_Collection.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
+    }
+    try {
+        $fields = [ordered]@{
+            CollectionID = @('CollectionID')
+            Name = @('Name', 'CollectionName')
+            CollectionType = @('CollectionType')
+            MemberCount = @('MemberCount')
+            RefreshType = @('RefreshType')
+            LastMemberChangeTime = @('LastMemberChangeTime')
+            LastRefreshTime = @('LastRefreshTime')
+            LimitToCollectionID = @('LimitToCollectionID')
+            LimitToCollectionName = @('LimitToCollectionName')
+            IsBuiltIn = @('IsBuiltIn')
+            CollID = @('CollID')
         }
-        while ($reader.Read()) {
-            $id = if ($reader.IsDBNull(0)) { '' } else { ([string]$reader.GetValue(0)).Trim() }
-            if (-not $id) { continue }
-            $name = if ($reader.IsDBNull(1)) { '' } else { ([string]$reader.GetValue(1)).Trim() }
-            $type = if ($reader.IsDBNull(2)) { 0 } else { [int]$reader.GetValue(2) }
-            $members = if ($reader.IsDBNull(3)) { 0 } else { [int]$reader.GetValue(3) }
-            $refresh = if ($reader.IsDBNull(4)) { 0 } else { [int]$reader.GetValue(4) }
-            $lastMember = if ($reader.IsDBNull(5)) { $null } else { $reader.GetValue(5) }
-            $lastRefresh = if ($reader.IsDBNull(6)) { $null } else { $reader.GetValue(6) }
-            $limitId = if ($reader.IsDBNull(7)) { '' } else { ([string]$reader.GetValue(7)).Trim() }
-            $limitName = if ($reader.IsDBNull(8)) { '' } else { ([string]$reader.GetValue(8)).Trim() }
+        $supplement = @((Read-AuditorView -Connection $Connection -View 'v_Collection' -Fields $fields -Required @('CollectionID')).Rows)
+        $supplementOk = $true
+    }
+    catch {
+        Write-AuditorLog ('WARNING: Could not read v_Collection: {0}.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
+    }
+    if (-not $primaryOk -and -not $supplementOk) {
+        throw 'Neither v_Collections nor v_Collection could be read.'
+    }
 
-            $rows.Add([pscustomobject]@{
-                    CollectionID = $id
-                    Name = $name
-                    CollectionTypeCode = $type
-                    MemberCount = $members
-                    RefreshTypeCode = $refresh
-                    LastMemberChangeTime = $lastMember
-                    LastRefreshTime = $lastRefresh
-                    LimitToCollectionID = $limitId
-                    LimitToCollectionName = $limitName
-                })
+    $byId = [ordered]@{}
+    $primaryById = @{}
+    foreach ($p in $primary) {
+        $id = Get-AuditorText $p 'CollectionID'
+        if ($id) { $primaryById[$id] = $p; $byId[$id] = $true }
+    }
+    $supplementById = @{}
+    foreach ($s in $supplement) {
+        $id = Get-AuditorText $s 'CollectionID'
+        if ($id) {
+            $supplementById[$id] = $s
+            if (-not $byId.Contains($id)) { $byId[$id] = $true }
         }
     }
-    finally {
-        if ($null -ne $reader) { $reader.Dispose() }
-        if ($null -ne $cmd) { $cmd.Dispose() }
+
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($id in $byId.Keys) {
+        $p = $null; $s = $null
+        if ($primaryById.ContainsKey($id)) { $p = $primaryById[$id] }
+        if ($supplementById.ContainsKey($id)) { $s = $supplementById[$id] }
+        $values = @{}
+        foreach ($field in @('Name', 'LimitToCollectionID', 'LimitToCollectionName', 'IsBuiltIn', 'LastChangeTime', 'LastRefreshRequest', 'CollID')) {
+            $v = Get-AuditorRowValue $p $field
+            if ($null -eq $v -and ($null -eq $p -or -not $p.ContainsKey($field))) {
+                $v = Get-AuditorRowValue $s $field
+            }
+            $values[$field] = $v
+        }
+        foreach ($field in @('CollectionType', 'MemberCount', 'RefreshType', 'LastMemberChangeTime')) {
+            $v = Get-AuditorRowValue $s $field
+            if ($null -eq $v) { $v = Get-AuditorRowValue $p $field }
+            $values[$field] = $v
+        }
+        $refresh = $values['LastRefreshRequest']
+        if ($null -eq $refresh) { $refresh = Get-AuditorRowValue $p 'LastRefreshTime' }
+        if ($null -eq $refresh) { $refresh = Get-AuditorRowValue $s 'LastRefreshTime' }
+
+        $missing = @()
+        foreach ($field in @('MemberCount', 'CollectionType', 'LimitToCollectionID')) {
+            if (($null -eq $p -or -not $p.ContainsKey($field)) -and ($null -eq $s -or -not $s.ContainsKey($field))) { $missing += $field }
+        }
+        if ($missing.Count -gt 0) {
+            throw ('Cannot read {0} for collection {1}. The audit was stopped because missing values would produce incorrect audit flags.' -f ($missing -join ', '), $id)
+        }
+        $rows.Add([pscustomobject]@{
+                CollectionID = [string]$id
+                Name = Get-AuditorText $values 'Name'
+                CollectionTypeCode = Get-AuditorInt $values 'CollectionType'
+                MemberCount = Get-AuditorInt $values 'MemberCount'
+                RefreshTypeCode = Get-AuditorInt $values 'RefreshType'
+                LastMemberChangeTime = $values['LastMemberChangeTime']
+                LastChangeTime = $values['LastChangeTime']
+                LastRefreshTime = $refresh
+                LimitToCollectionID = Get-AuditorText $values 'LimitToCollectionID'
+                LimitToCollectionName = Get-AuditorText $values 'LimitToCollectionName'
+                IsBuiltInValue = $values['IsBuiltIn']
+                CollID = Get-AuditorText $values 'CollID'
+                SiteID = Get-AuditorText $p 'SiteID'
+            })
     }
-    Write-AuditorLog ('Read {0} collections in {1:N1} s.' -f $rows.Count, $watch.Elapsed.TotalSeconds)
-    return $rows.ToArray()
+
+    $names = @{}
+    foreach ($r in $rows) { $names[$r.CollectionID] = $r.Name }
+    foreach ($r in $rows) {
+        if ($r.LimitToCollectionID -and $names.ContainsKey($r.LimitToCollectionID)) {
+            $r.LimitToCollectionName = [string]$names[$r.LimitToCollectionID]
+        }
+    }
+    return @($rows | Sort-Object -Property Name)
+}
+
+function Get-AuditorCollectionIndex {
+    param(
+        [AllowEmptyCollection()][object[]]$Collections,
+        [string[]]$AlternateFields = @('CollID', 'SiteID')
+    )
+    $index = @{}
+    # Alternate internal identifiers first; actual CollectionID values take precedence.
+    foreach ($field in $AlternateFields) {
+        foreach ($c in $Collections) {
+            $alt = Get-AuditorText $c $field
+            if ($alt) { $index[$alt] = [string]$c.CollectionID }
+        }
+    }
+    foreach ($c in $Collections) { $index[[string]$c.CollectionID] = [string]$c.CollectionID }
+    return $index
 }
 
 function Read-AuditDependencies {
-    param([Parameter(Mandatory)]$Connection)
-    $rows = New-Object 'System.Collections.Generic.List[object]'
-    $query = @"
-SELECT
-    SourceCollectionID,
-    DependentCollectionID,
-    RelationshipType
-FROM vSMS_CollectionDependencies
-"@
-    Write-AuditorLog -Stage -Message 'Reading collection dependencies from vSMS_CollectionDependencies.'
-    $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    $cmd = $null
-    $reader = $null
-    try {
-        $cmd = New-AuditorSqlCommand -Connection $Connection -Query $query -CommandTimeout 600
-        $reader = $cmd.ExecuteReader()
-        while ($reader.Read()) {
-            $source = if ($reader.IsDBNull(0)) { '' } else { ([string]$reader.GetValue(0)).Trim() }
-            $dependent = if ($reader.IsDBNull(1)) { '' } else { ([string]$reader.GetValue(1)).Trim() }
-            $relType = if ($reader.IsDBNull(2)) { 0 } else { [int]$reader.GetValue(2) }
-            if (-not $source -or -not $dependent) { continue }
-            $rows.Add([pscustomobject]@{
-                    SourceCollectionID = $source
-                    DependentCollectionID = $dependent
-                    RelationshipType = $relType
-                })
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [AllowEmptyCollection()][object[]]$Collections = @()
+    )
+    $index = Get-AuditorCollectionIndex -Collections $Collections -AlternateFields @('CollID')
+    foreach ($source in @('vSMS_CollectionDependencies', 'Collection_Rules')) {
+        if (-not (Test-AuditorObject -Name $source)) {
+            Write-AuditorLog ('{0} (undocumented) is not available for include and exclude membership rules.' -f $source)
+            continue
         }
-        Write-AuditorLog ('Read {0} dependency links in {1:N1} s.' -f $rows.Count, $watch.Elapsed.TotalSeconds)
-        return [pscustomobject]@{ Rows = $rows.ToArray(); Available = $true; Source = 'vSMS_CollectionDependencies' }
+        try {
+            $rows = New-Object 'System.Collections.Generic.List[object]'
+            $unmapped = 0
+            if ($source -eq 'vSMS_CollectionDependencies') {
+                $fields = [ordered]@{
+                    SourceCollectionID = @('SourceCollectionID')
+                    DependentCollectionID = @('DependentCollectionID')
+                    RelationshipType = @('RelationshipType')
+                }
+                $data = Read-AuditorView -Connection $Connection -View $source -Fields $fields -Required @('SourceCollectionID', 'DependentCollectionID', 'RelationshipType') -Undocumented -FilterField 'RelationshipType' -FilterValues @(2, 3)
+                foreach ($d in $data.Rows) {
+                    $src = Get-AuditorText $d 'SourceCollectionID'
+                    $dep = Get-AuditorText $d 'DependentCollectionID'
+                    $type = Get-AuditorInt $d 'RelationshipType'
+                    if ($type -notin @(2, 3) -or -not $src -or -not $dep) { continue }
+                    $rows.Add([pscustomobject]@{ SourceCollectionID = $src; DependentCollectionID = $dep; RelationshipType = $type })
+                }
+            }
+            else {
+                $useInternal = [bool](Get-AuditorColumn -View 'v_Collection' -Candidates @('CollID'))
+                if (-not $useInternal) { throw 'v_Collection.CollID is not available to join Collection_Rules to its collections.' }
+                # Resolve each rule's owner through v_Collection.CollID; the referenced value can be a CollectionID or CollID.
+                foreach ($required in @('CollectionID', 'RuleType', 'ReferencedCollectionID')) {
+                    if (-not (Get-AuditorColumn -View 'Collection_Rules' -Candidates @($required))) {
+                        throw ('Collection_Rules has no {0} column.' -f $required)
+                    }
+                }
+                Write-AuditorLog -Stage -Message 'Reading include and exclude membership rules from Collection_Rules (undocumented).'
+                $watch = [System.Diagnostics.Stopwatch]::StartNew()
+                $query = @"
+SELECT c.[CollectionID] AS OwnerCollectionID, r.[ReferencedCollectionID], r.[RuleType]
+FROM [dbo].[Collection_Rules] r
+LEFT JOIN [dbo].[v_Collection] c ON c.[CollID] = r.[CollectionID]
+WHERE r.[RuleType] IN (3, 4)
+"@
+                $data = Invoke-AuditorSql -Connection $Connection -Query $query
+                Write-AuditorLog ('Read {0} include and exclude membership rules from Collection_Rules (undocumented) in {1:N1} s.' -f @($data.Rows).Count, $watch.Elapsed.TotalSeconds)
+                foreach ($d in $data.Rows) {
+                    $dep = Get-AuditorText $d 'OwnerCollectionID'
+                    $ref = Get-AuditorText $d 'ReferencedCollectionID'
+                    $type = Get-AuditorInt $d 'RuleType'
+                    if (-not $ref) { continue }
+                    if (-not $dep -or -not $index.ContainsKey($ref)) { $unmapped++; continue }
+                    $relationship = if ($type -eq 3) { 2 } elseif ($type -eq 4) { 3 } else { continue }
+                    $rows.Add([pscustomobject]@{ SourceCollectionID = [string]$index[$ref]; DependentCollectionID = $dep; RelationshipType = $relationship })
+                }
+            }
+            if ($unmapped -gt 0) {
+                throw ('{0} include or exclude membership rules could not be matched to collections.' -f $unmapped)
+            }
+            Write-AuditorLog ('Using {0} (undocumented) for include and exclude membership rules. Limiting collection relationships come from documented collection views.' -f $source)
+            return [pscustomobject]@{ Rows = $rows.ToArray(); Available = $true; Source = $source }
+        }
+        catch {
+            Write-AuditorLog ('WARNING: Could not read include and exclude membership rules from {0} (undocumented): {1}.' -f $source, (Get-AuditorExceptionMessage -Exception $_.Exception))
+        }
     }
-    catch {
-        Write-AuditorLog ('WARNING: Could not read vSMS_CollectionDependencies ({0}). Falling back to LimitToCollectionID from v_Collection; Include/Exclude dependencies will not be shown.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
-        return [pscustomobject]@{ Rows = @(); Available = $false; Source = 'Fallback' }
-    }
-    finally {
-        if ($null -ne $reader) { $reader.Dispose() }
-        if ($null -ne $cmd) { $cmd.Dispose() }
-    }
+    Write-AuditorLog 'WARNING: No source for include and exclude membership rules could be read. Only documented limiting collection relationships are shown, and live deletion will be blocked.'
+    return [pscustomobject]@{ Rows = @(); Available = $false; Source = 'Fallback' }
 }
 
 function Read-AuditDeployments {
     param([Parameter(Mandatory)]$Connection)
     $rows = New-Object 'System.Collections.Generic.List[object]'
-    $query = @"
-SELECT
-    CollectionID,
-    SoftwareName,
-    FeatureType,
-    DeploymentIntent,
-    DeploymentTime,
-    AssignmentID,
-    OfferID,
-    PackageID
-FROM v_DeploymentSummary
-WHERE CollectionID IS NOT NULL
-"@
-    Write-AuditorLog -Stage -Message 'Reading deployments from v_DeploymentSummary.'
-    $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    $cmd = $null
-    $reader = $null
     try {
-        $cmd = New-AuditorSqlCommand -Connection $Connection -Query $query -CommandTimeout 600
-        $reader = $cmd.ExecuteReader()
-        while ($reader.Read()) {
-            $id = if ($reader.IsDBNull(0)) { '' } else { ([string]$reader.GetValue(0)).Trim() }
+        $fields = [ordered]@{
+            CollectionID = @('CollectionID')
+            SoftwareName = @('SoftwareName', 'DeploymentName', 'Name')
+            FeatureType = @('FeatureType')
+            DeploymentIntent = @('DeploymentIntent')
+            DeploymentTime = @('DeploymentTime')
+            AssignmentID = @('AssignmentID')
+            OfferID = @('OfferID')
+            PackageID = @('PackageID')
+        }
+        $data = Read-AuditorView -Connection $Connection -View 'v_DeploymentSummary' -Fields $fields -Required @('CollectionID')
+        foreach ($d in $data.Rows) {
+            $id = Get-AuditorText $d 'CollectionID'
             if (-not $id) { continue }
-            $software = if ($reader.IsDBNull(1)) { '' } else { ([string]$reader.GetValue(1)).Trim() }
-            $feature = if ($reader.IsDBNull(2)) { 0 } else { [int]$reader.GetValue(2) }
-            $intent = if ($reader.IsDBNull(3)) { 0 } else { [int]$reader.GetValue(3) }
-            $depTime = if ($reader.IsDBNull(4)) { $null } else { $reader.GetValue(4) }
-            $assignId = if ($reader.IsDBNull(5)) { '' } else { ([string]$reader.GetValue(5)).Trim() }
-            $offerId = if ($reader.IsDBNull(6)) { '' } else { ([string]$reader.GetValue(6)).Trim() }
-            $pkgId = if ($reader.IsDBNull(7)) { '' } else { ([string]$reader.GetValue(7)).Trim() }
-            $depId = if ($assignId) { $assignId } elseif ($offerId) { $offerId } else { $pkgId }
+            $depId = Get-AuditorText $d 'AssignmentID'
+            if (-not $depId) { $depId = Get-AuditorText $d 'OfferID' }
+            if (-not $depId) { $depId = Get-AuditorText $d 'PackageID' }
+            $software = Get-AuditorText $d 'SoftwareName'
+            $feature = Get-AuditorInt $d 'FeatureType'
+            $intent = Get-AuditorInt $d 'DeploymentIntent'
             $rows.Add([pscustomobject]@{
                     CollectionID = $id
                     SoftwareName = if ($software) { $software } else { $depId }
@@ -418,195 +672,316 @@ WHERE CollectionID IS NOT NULL
                     FeatureTypeText = ConvertTo-FeatureTypeText -FeatureType $feature
                     DeploymentIntent = $intent
                     IntentText = ConvertTo-DeploymentIntentText -DeploymentIntent $intent
-                    DeploymentTime = Format-AuditTimestamp -Value $depTime
+                    DeploymentTime = Format-AuditTimestamp -Value (Get-AuditorRowValue $d 'DeploymentTime')
                     DeploymentID = $depId
                 })
         }
-        Write-AuditorLog ('Read {0} deployment rows in {1:N1} s.' -f $rows.Count, $watch.Elapsed.TotalSeconds)
         return [pscustomobject]@{ Rows = $rows.ToArray(); Available = $true }
     }
     catch {
-        Write-AuditorLog ('WARNING: Could not read v_DeploymentSummary ({0}). Deployment counts will be 0.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
+        Write-AuditorLog ('WARNING: Could not read v_DeploymentSummary ({0}).' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
         return [pscustomobject]@{ Rows = @(); Available = $false }
-    }
-    finally {
-        if ($null -ne $reader) { $reader.Dispose() }
-        if ($null -ne $cmd) { $cmd.Dispose() }
     }
 }
 
 function Read-AuditAdminAssignments {
-    param([Parameter(Mandatory)]$Connection)
-    $rows = New-Object 'System.Collections.Generic.List[object]'
-    $primarySql = @"
-SELECT DISTINCT
-    p.CategoryID AS CollectionID,
-    a.AdminID,
-    p.LogonName,
-    p.RoleName
-FROM vRBAC_Permissions p
-LEFT JOIN v_Admins a ON a.LogonName = p.LogonName
-WHERE p.CategoryTypeID = 1
-  AND p.CategoryID IS NOT NULL
-ORDER BY p.CategoryID, p.LogonName
-"@
-    $fallbackSql = @"
-SELECT DISTINCT
-    cp.CategoryID AS CollectionID,
-    a.AdminID,
-    a.LogonName,
-    CAST('' AS nvarchar(256)) AS RoleName
-FROM V_CategoryPermissions cp
-INNER JOIN v_Admins a ON a.AdminID = cp.AdminID
-WHERE cp.CategoryTypeID = 1
-  AND cp.CategoryID IS NOT NULL
-ORDER BY cp.CategoryID, a.LogonName
-"@
-    Write-AuditorLog -Stage -Message 'Reading RBAC admin-to-collection scope assignments.'
-    $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    $usedSource = 'vRBAC_Permissions + v_Admins'
-    $cmd = $null
-    $reader = $null
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [AllowEmptyCollection()][object[]]$Collections = @()
+    )
+    $adminAlternate = @('CollID')
+    foreach ($c in $Collections) {
+        if (Get-AuditorText $c 'SiteID') { $adminAlternate = @('SiteID'); break }
+    }
+    $index = Get-AuditorCollectionIndex -Collections $Collections -AlternateFields $adminAlternate
+    $admins = @{}
     try {
+        $adminData = Read-AuditorView -Connection $Connection -View 'v_Admins' -Fields ([ordered]@{
+                AdminID = @('AdminID')
+                LogonName = @('LogonName', 'UserName', 'Name')
+            }) -Required @('AdminID', 'LogonName')
+        foreach ($a in $adminData.Rows) {
+            $admins[('' + (Get-AuditorInt $a 'AdminID'))] = Get-AuditorText $a 'LogonName'
+        }
+
+        $permissionFields = [ordered]@{
+            AdminID = @('AdminID')
+            CollectionID = @('CollectionID', 'CategoryID', 'ScopeID')
+            CategoryTypeID = @('CategoryTypeID')
+        }
+        $permissionParams = @{
+            Connection = $Connection
+            View = 'V_CategoryPermissions'
+            Fields = $permissionFields
+            Required = @('AdminID', 'CollectionID')
+            Distinct = $true
+        }
+        if (Get-AuditorColumn -View 'V_CategoryPermissions' -Candidates @('CategoryTypeID')) {
+            $permissionParams['FilterField'] = 'CategoryTypeID'
+            $permissionParams['FilterValues'] = @(1)
+        }
+        $permissions = Read-AuditorView @permissionParams
+
+        $rolesById = @{}
+        $rolesByName = @{}
         try {
-            $cmd = New-AuditorSqlCommand -Connection $Connection -Query $primarySql -CommandTimeout 600
-            $reader = $cmd.ExecuteReader()
+            $roleLookup = @{}
+            if (Test-AuditorObject -Name 'v_Roles') {
+                try {
+                    $roleData = Read-AuditorView -Connection $Connection -View 'v_Roles' -Fields ([ordered]@{
+                            RoleID = @('RoleID', 'ID')
+                            RoleName = @('RoleName', 'Name')
+                        }) -Required @('RoleName')
+                    foreach ($r in $roleData.Rows) {
+                        $rid = Get-AuditorText $r 'RoleID'
+                        if ($rid) { $roleLookup[$rid] = Get-AuditorText $r 'RoleName' }
+                    }
+                }
+                catch {
+                    Write-AuditorLog ('WARNING: Could not read role names from v_Roles: {0}.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
+                }
+            }
+            $scopeData = Read-AuditorView -Connection $Connection -View 'v_SecuredScopePermissions' -Distinct -Fields ([ordered]@{
+                    AdminID = @('AdminID')
+                    LogonName = @('LogonName', 'UserName')
+                    RoleName = @('RoleName')
+                    RoleID = @('RoleID')
+                })
+            foreach ($s in $scopeData.Rows) {
+                $role = Get-AuditorText $s 'RoleName'
+                $rid = Get-AuditorText $s 'RoleID'
+                if (-not $role -and $rid -and $roleLookup.ContainsKey($rid)) { $role = [string]$roleLookup[$rid] }
+                if (-not $role) { continue }
+
+                $sid = Get-AuditorText $s 'AdminID'
+                $target = $null; $key = ''
+                if ($sid) { $target = $rolesById; $key = $sid }
+                else {
+                    $key = Get-AuditorText $s 'LogonName'
+                    if (-not $key) { continue }
+                    $target = $rolesByName
+                }
+                if (-not $target.ContainsKey($key)) {
+                    $target[$key] = New-Object 'System.Collections.Generic.List[string]'
+                }
+                if (-not $target[$key].Contains($role)) { $target[$key].Add($role) }
+            }
         }
         catch {
-            $firstErr = Get-AuditorExceptionMessage -Exception $_.Exception
-            if ($null -ne $cmd) { $cmd.Dispose(); $cmd = $null }
-            Write-AuditorLog ('vRBAC_Permissions query failed ({0}). Falling back to V_CategoryPermissions + v_Admins.' -f $firstErr)
-            $usedSource = 'V_CategoryPermissions + v_Admins'
-            $cmd = New-AuditorSqlCommand -Connection $Connection -Query $fallbackSql -CommandTimeout 600
-            $reader = $cmd.ExecuteReader()
+            Write-AuditorLog ('WARNING: Could not read roles from v_SecuredScopePermissions: {0}. Admin assignments from V_CategoryPermissions are still shown.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
         }
-        while ($reader.Read()) {
-            $id = if ($reader.IsDBNull(0)) { '' } else { ([string]$reader.GetValue(0)).Trim() }
-            $adminId = if ($reader.IsDBNull(1)) { 0 } else { [int]$reader.GetValue(1) }
-            $logon = if ($reader.IsDBNull(2)) { '' } else { ([string]$reader.GetValue(2)).Trim() }
-            $role = if ($reader.IsDBNull(3)) { '' } else { ([string]$reader.GetValue(3)).Trim() }
-            if (-not $id -or (-not $logon -and $adminId -le 0)) { continue }
-            $rows.Add([pscustomobject]@{
-                    CollectionID = $id
-                    AdminID = $adminId
-                    LogonName = $logon
-                    RoleName = $role
-                })
+
+        $rows = New-Object 'System.Collections.Generic.List[object]'
+        $seen = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($p in $permissions.Rows) {
+            $categoryType = Get-AuditorRowValue $p 'CategoryTypeID'
+            if ($null -ne $categoryType -and [int]$categoryType -ne 1) { continue }
+            $ref = Get-AuditorText $p 'CollectionID'
+            if (-not $ref -or -not $index.ContainsKey($ref)) { continue }
+            $id = [string]$index[$ref]
+            $adminId = Get-AuditorInt $p 'AdminID'
+            $adminKey = '' + $adminId
+            $logon = ''
+            if ($admins.ContainsKey($adminKey)) { $logon = [string]$admins[$adminKey] }
+            if (-not $logon -and $adminId -le 0) { continue }
+            if (-not $seen.Add($id + '|' + $adminKey)) { continue }
+            $roles = ''
+            if ($rolesById.ContainsKey($adminKey)) { $roles = ($rolesById[$adminKey] -join ', ') }
+            elseif ($logon -and $rolesByName.ContainsKey($logon)) { $roles = ($rolesByName[$logon] -join ', ') }
+            $rows.Add([pscustomobject]@{ CollectionID = $id; AdminID = $adminId; LogonName = $logon; RoleName = $roles })
         }
-        Write-AuditorLog ('Read {0} admin scope rows from {1} in {2:N1} s.' -f $rows.Count, $usedSource, $watch.Elapsed.TotalSeconds)
-        return [pscustomobject]@{ Rows = $rows.ToArray(); Available = $true; Source = $usedSource }
+        if ($rows.Count -eq 0) {
+            $collectionPermissionRows = 0
+            foreach ($p in $permissions.Rows) {
+                $categoryType = Get-AuditorRowValue $p 'CategoryTypeID'
+                if ($null -ne $categoryType -and [int]$categoryType -eq 1) { $collectionPermissionRows++ }
+            }
+            if ($collectionPermissionRows -gt 0) {
+                throw ('V_CategoryPermissions returned {0} collection permission rows, but none matched a collection and an administrator.' -f $collectionPermissionRows)
+            }
+        }
+        $source = 'V_CategoryPermissions + v_Admins + v_SecuredScopePermissions'
+        Write-AuditorLog ('Read {0} admin scope assignments from {1}.' -f $rows.Count, $source)
+        return [pscustomobject]@{ Rows = $rows.ToArray(); Available = $true; Source = $source }
     }
     catch {
-        Write-AuditorLog ('WARNING: Could not read RBAC admin scope views ({0}). Admin scope counts will be 0.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
-        return [pscustomobject]@{ Rows = @(); Available = $false; Source = 'Unavailable' }
+        Write-AuditorLog ('WARNING: Could not read documented admin scope views: {0}. Trying vRBAC_Permissions (undocumented).' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
     }
-    finally {
-        if ($null -ne $reader) { $reader.Dispose() }
-        if ($null -ne $cmd) { $cmd.Dispose() }
+
+    try {
+        $data = Read-AuditorView -Distinct -Connection $Connection -View 'vRBAC_Permissions' -Fields ([ordered]@{
+                CollectionID = @('CollectionID', 'CategoryID')
+                AdminID = @('AdminID')
+                LogonName = @('LogonName')
+                RoleName = @('RoleName')
+                CategoryTypeID = @('CategoryTypeID')
+            }) -Required @('CollectionID') -Undocumented
+        $adminsByName = @{}
+        foreach ($k in $admins.Keys) {
+            if ($admins[$k]) { $adminsByName[[string]$admins[$k]] = [int]$k }
+        }
+        $rows = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($p in $data.Rows) {
+            $categoryType = Get-AuditorRowValue $p 'CategoryTypeID'
+            if ($null -ne $categoryType -and [int]$categoryType -ne 1) { continue }
+            $ref = Get-AuditorText $p 'CollectionID'
+            if (-not $ref -or -not $index.ContainsKey($ref)) { continue }
+            $logon = Get-AuditorText $p 'LogonName'
+            $adminId = Get-AuditorInt $p 'AdminID'
+            if ($adminId -le 0 -and $logon -and $adminsByName.ContainsKey($logon)) { $adminId = [int]$adminsByName[$logon] }
+            if (-not $logon -and $admins.ContainsKey(('' + $adminId))) { $logon = [string]$admins[('' + $adminId)] }
+            if (-not $logon -and $adminId -le 0) { continue }
+            $rows.Add([pscustomobject]@{ CollectionID = [string]$index[$ref]; AdminID = $adminId; LogonName = $logon; RoleName = (Get-AuditorText $p 'RoleName') })
+        }
+        return [pscustomobject]@{ Rows = $rows.ToArray(); Available = $true; Source = 'vRBAC_Permissions (undocumented fallback)' }
+    }
+    catch {
+        Write-AuditorLog ('WARNING: Could not read admin scope fallback: {0}. Deletion with admin scope stripping will be blocked.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
+        return [pscustomobject]@{ Rows = @(); Available = $false; Source = 'Unavailable' }
     }
 }
 
 function Read-AuditQueryRules {
     param([Parameter(Mandatory)]$Connection)
     $rows = New-Object 'System.Collections.Generic.List[object]'
-    $query = @"
-SELECT
-    CollectionID,
-    RuleName,
-    QueryExpression
-FROM v_CollectionRuleQuery
-WHERE CollectionID IS NOT NULL
-ORDER BY CollectionID, RuleName
-"@
-    Write-AuditorLog -Stage -Message 'Reading query rules from v_CollectionRuleQuery.'
-    $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    $cmd = $null
-    $reader = $null
     try {
-        $cmd = New-AuditorSqlCommand -Connection $Connection -Query $query -CommandTimeout 600
-        $reader = $cmd.ExecuteReader()
-        while ($reader.Read()) {
-            $id = if ($reader.IsDBNull(0)) { '' } else { ([string]$reader.GetValue(0)).Trim() }
+        $data = Read-AuditorView -Connection $Connection -View 'v_CollectionRuleQuery' -Fields ([ordered]@{
+                CollectionID = @('CollectionID')
+                RuleName = @('RuleName', 'Name', 'QueryName')
+                QueryExpression = @('QueryExpression', 'Query')
+            }) -Required @('CollectionID', 'QueryExpression')
+        foreach ($q in $data.Rows) {
+            $id = Get-AuditorText $q 'CollectionID'
             if (-not $id) { continue }
-            $rule = if ($reader.IsDBNull(1)) { '' } else { ([string]$reader.GetValue(1)).Trim() }
-            $expr = if ($reader.IsDBNull(2)) { '' } else { ([string]$reader.GetValue(2)).Trim() }
             $rows.Add([pscustomobject]@{
                     CollectionID = $id
-                    RuleName = $rule
-                    QueryExpression = $expr
+                    RuleName = Get-AuditorText $q 'RuleName'
+                    QueryExpression = Get-AuditorText $q 'QueryExpression'
                 })
         }
-        Write-AuditorLog ('Read {0} query rules in {1:N1} s.' -f $rows.Count, $watch.Elapsed.TotalSeconds)
         return [pscustomobject]@{ Rows = $rows.ToArray(); Available = $true }
     }
     catch {
         Write-AuditorLog ('WARNING: Could not read v_CollectionRuleQuery ({0}). Query rules will be empty.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
         return [pscustomobject]@{ Rows = @(); Available = $false }
     }
-    finally {
-        if ($null -ne $reader) { $reader.Dispose() }
-        if ($null -ne $cmd) { $cmd.Dispose() }
-    }
 }
 
 function Read-AuditFolderPaths {
     param([Parameter(Mandatory)]$Connection)
     $map = @{}
-    $query = @"
-WITH FolderTree AS (
-    SELECT
-        ContainerNodeID,
-        ParentContainerNodeID,
-        ObjectType,
-        CAST(Name AS nvarchar(1000)) AS FolderPath
-    FROM vSMS_Folders
-    WHERE ParentContainerNodeID = 0
-      AND ObjectType IN (5000, 5001)
-    UNION ALL
-    SELECT
-        f.ContainerNodeID,
-        f.ParentContainerNodeID,
-        f.ObjectType,
-        CAST(ft.FolderPath + N'\' + f.Name AS nvarchar(1000)) AS FolderPath
-    FROM vSMS_Folders f
-    INNER JOIN FolderTree ft
-        ON f.ParentContainerNodeID = ft.ContainerNodeID
-       AND f.ObjectType = ft.ObjectType
-)
-SELECT
-    fm.InstanceKey AS CollectionID,
-    ft.FolderPath
-FROM vFolderMembers fm
-INNER JOIN FolderTree ft
-    ON fm.ContainerNodeID = ft.ContainerNodeID
-   AND fm.ObjectType = ft.ObjectType
-WHERE fm.ObjectType IN (5000, 5001)
-"@
-    Write-AuditorLog -Stage -Message 'Reading collection folder paths from vSMS_Folders and vFolderMembers.'
-    $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    $cmd = $null
-    $reader = $null
     try {
-        $cmd = New-AuditorSqlCommand -Connection $Connection -Query $query -CommandTimeout 600
-        $reader = $cmd.ExecuteReader()
-        while ($reader.Read()) {
-            $id = if ($reader.IsDBNull(0)) { '' } else { ([string]$reader.GetValue(0)).Trim() }
-            $folder = if ($reader.IsDBNull(1)) { '' } else { Format-CollectionFolderPath -Path ([string]$reader.GetValue(1)) }
-            if ($id -and $folder) {
-                $map[$id] = $folder
+        $folders = Read-AuditorView -Connection $Connection -View 'vSMS_Folders' -Fields ([ordered]@{
+                ContainerNodeID = @('ContainerNodeID', 'FolderID')
+                ParentContainerNodeID = @('ParentContainerNodeID', 'ParentFolderID')
+                ObjectType = @('ObjectType')
+                Name = @('Name', 'FolderName')
+            }) -Required @('ContainerNodeID', 'ParentContainerNodeID', 'ObjectType', 'Name') -Undocumented -FilterField 'ObjectType' -FilterValues @(5000, 5001)
+        $members = Read-AuditorView -Connection $Connection -View 'vFolderMembers' -Fields ([ordered]@{
+                InstanceKey = @('InstanceKey', 'CollectionID')
+                ContainerNodeID = @('ContainerNodeID', 'FolderID')
+                ObjectType = @('ObjectType')
+            }) -Required @('InstanceKey', 'ContainerNodeID', 'ObjectType') -Undocumented -FilterField 'ObjectType' -FilterValues @(5000, 5001)
+        $nodes = @{}
+        foreach ($f in $folders.Rows) {
+            $nodes[(Get-AuditorText $f 'ObjectType') + ':' + (Get-AuditorText $f 'ContainerNodeID')] = $f
+        }
+        foreach ($m in $members.Rows) {
+            $id = Get-AuditorText $m 'InstanceKey'
+            $type = Get-AuditorText $m 'ObjectType'
+            $node = Get-AuditorText $m 'ContainerNodeID'
+            $parts = New-Object 'System.Collections.Generic.List[string]'
+            $seen = New-Object 'System.Collections.Generic.HashSet[string]'
+            while ($node -and $node -ne '0' -and $seen.Add($node)) {
+                $key = $type + ':' + $node
+                if (-not $nodes.ContainsKey($key)) { break }
+                $f = $nodes[$key]
+                $parts.Insert(0, (Get-AuditorText $f 'Name'))
+                $node = Get-AuditorText $f 'ParentContainerNodeID'
+            }
+            if ($id -and $parts.Count -gt 0) {
+                $map[$id] = Format-CollectionFolderPath -Path ($parts -join '\')
             }
         }
-        Write-AuditorLog ('Read {0} folder assignments in {1:N1} s.' -f $map.Count, $watch.Elapsed.TotalSeconds)
+        Write-AuditorLog ('Read {0} folder assignments from vSMS_Folders and vFolderMembers (undocumented).' -f $map.Count)
         return [pscustomobject]@{ Map = $map; Available = $true }
     }
     catch {
-        Write-AuditorLog ('WARNING: Could not read folder views vSMS_Folders/vFolderMembers ({0}). Folder paths will be blank.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
+        Write-AuditorLog ('WARNING: Could not read folder views vSMS_Folders/vFolderMembers (undocumented) ({0}). Folder paths will be blank.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
         return [pscustomobject]@{ Map = @{}; Available = $false }
     }
-    finally {
-        if ($null -ne $reader) { $reader.Dispose() }
-        if ($null -ne $cmd) { $cmd.Dispose() }
+}
+
+function Read-AuditMaintenanceWindows {
+    param([Parameter(Mandatory)]$Connection)
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    try {
+        $data = Read-AuditorView -Connection $Connection -View 'v_ServiceWindow' -Fields ([ordered]@{
+                CollectionID = @('CollectionID')
+                Name = @('Name', 'ServiceWindowName', 'WindowName')
+                Description = @('Description')
+                StartTime = @('StartTime')
+                Duration = @('Duration')
+                IsEnabled = @('IsEnabled')
+                ServiceWindowType = @('ServiceWindowType')
+            }) -Required @('CollectionID')
+        foreach ($w in $data.Rows) {
+            $id = Get-AuditorText $w 'CollectionID'
+            if (-not $id) { continue }
+            $enabled = Get-AuditorRowValue $w 'IsEnabled'
+            $enabledText = ''
+            if ($null -ne $enabled) { $enabledText = if ([bool]$enabled) { 'Yes' } else { 'No' } }
+            $rows.Add([pscustomobject]@{
+                    CollectionID = $id
+                    Name = Get-AuditorText $w 'Name'
+                    Description = Get-AuditorText $w 'Description'
+                    StartTime = Format-AuditTimestamp -Value (Get-AuditorRowValue $w 'StartTime')
+                    Duration = Get-AuditorText $w 'Duration'
+                    Enabled = $enabledText
+                    ServiceWindowType = Get-AuditorText $w 'ServiceWindowType'
+                })
+        }
+        return [pscustomobject]@{ Rows = $rows.ToArray(); Available = $true }
     }
+    catch {
+        Write-AuditorLog ('WARNING: Could not read maintenance windows from v_ServiceWindow: {0}.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
+        return [pscustomobject]@{ Rows = @(); Available = $false }
+    }
+}
+
+function Read-AuditCollectionSetting {
+    param([Parameter(Mandatory)]$Connection)
+    $map = @{}
+    try {
+        $idColumn = Get-AuditorColumn -View 'v_CollectionSettings' -Candidates @('CollectionID')
+        if (-not $idColumn) { throw 'v_CollectionSettings has no readable CollectionID column.' }
+        $data = Read-AuditorView -Connection $Connection -View 'v_CollectionSettings' -All
+        $columns = @($script:auditorSchema['v_CollectionSettings'].Columns)
+        foreach ($s in $data.Rows) {
+            $id = Get-AuditorText $s $idColumn
+            if (-not $id) { continue }
+            $list = New-Object 'System.Collections.Generic.List[object]'
+            foreach ($column in $columns) {
+                if ($column -eq $idColumn) { continue }
+                $value = Get-AuditorRowValue $s $column
+                if ($null -eq $value) { continue }
+                $list.Add([pscustomobject]@{ Name = $column; Value = (Format-AuditorSetting -Value $value) })
+            }
+            $map[$id] = $list.ToArray()
+        }
+        return [pscustomobject]@{ Map = $map; Available = $true }
+    }
+    catch {
+        Write-AuditorLog ('WARNING: Could not read v_CollectionSettings: {0}. Collection settings will be empty.' -f (Get-AuditorExceptionMessage -Exception $_.Exception))
+        return [pscustomobject]@{ Map = @{}; Available = $false }
+    }
+}
+
+function Format-AuditorSetting {
+    param($Value)
+    if ($null -eq $Value) { return '' }
+    if ($Value -is [DateTime]) { return (Format-AuditTimestamp -Value $Value) }
+    return [string]$Value
 }
 
 function New-CollectionAuditData {
@@ -617,32 +992,42 @@ function New-CollectionAuditData {
         [AllowEmptyCollection()][object[]]$Deployments = @(),
         [AllowEmptyCollection()][object[]]$AdminAssignments = @(),
         [AllowEmptyCollection()][object[]]$QueryRules = @(),
-        [hashtable]$FolderMap = @{}
+        [hashtable]$FolderMap = @{},
+        [AllowEmptyCollection()][object[]]$MaintenanceWindows = @(),
+        [bool]$MaintenanceWindowsAvailable = $true,
+        [hashtable]$SettingsMap = @{},
+        [bool]$SettingsAvailable = $true
     )
     $byId = @{}
     foreach ($c in $Collections) {
         $byId[[string]$c.CollectionID] = $c
     }
 
-    # If vSMS_CollectionDependencies was unavailable, derive Limiting relationships from LimitToCollectionID.
+    # Limiting collection relationships always come from the documented collection views.
     $effectiveDeps = New-Object 'System.Collections.Generic.List[object]'
-    if ($DependenciesAvailable) {
-        foreach ($d in $Dependencies) { $effectiveDeps.Add($d) }
+    $seenLinks = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($c in $Collections) {
+        $limitId = [string]$c.LimitToCollectionID
+        if (-not [string]::IsNullOrWhiteSpace($limitId) -and $limitId -ne [string]$c.CollectionID) {
+            [void]$seenLinks.Add($limitId + '|' + [string]$c.CollectionID + '|1')
+            $effectiveDeps.Add([pscustomobject]@{
+                    SourceCollectionID = $limitId
+                    DependentCollectionID = [string]$c.CollectionID
+                    RelationshipType = 1
+                })
+        }
     }
-    else {
-        foreach ($c in $Collections) {
-            $limitId = [string]$c.LimitToCollectionID
-            if (-not [string]::IsNullOrWhiteSpace($limitId) -and $limitId -ne [string]$c.CollectionID) {
-                $effectiveDeps.Add([pscustomobject]@{
-                        SourceCollectionID = $limitId
-                        DependentCollectionID = [string]$c.CollectionID
-                        RelationshipType = 1
-                    })
-            }
+    if ($DependenciesAvailable) {
+        foreach ($d in $Dependencies) {
+            if ($null -eq $d) { continue }
+            $type = [int]$d.RelationshipType
+            if ($type -notin @(2, 3)) { continue }
+            $link = [string]$d.SourceCollectionID + '|' + [string]$d.DependentCollectionID + '|' + [string]$type
+            if ($seenLinks.Add($link)) { $effectiveDeps.Add($d) }
         }
     }
 
-    # Index dependents by SourceCollectionID (who depends on this collection).
+    # Index collections that use a collection as their limiting collection or reference it in an include/exclude membership rule.
     $dependentsBySource = @{}
     foreach ($d in $effectiveDeps) {
         $src = [string]$d.SourceCollectionID
@@ -692,13 +1077,26 @@ function New-CollectionAuditData {
         $queriesByColl[$id].Add($q)
     }
 
+    $windowsByColl = @{}
+    foreach ($w in $MaintenanceWindows) {
+        if ($null -eq $w) { continue }
+        $wid = [string]$w.CollectionID
+        if (-not $windowsByColl.ContainsKey($wid)) {
+            $windowsByColl[$wid] = New-Object 'System.Collections.Generic.List[object]'
+        }
+        $windowsByColl[$wid].Add($w)
+    }
+    $windowsMap = @{}
+    foreach ($k in $windowsByColl.Keys) { $windowsMap[$k] = $windowsByColl[$k].ToArray() }
+
     $rows = New-Object 'System.Collections.Generic.List[object]'
     $incrementalTotal = 0
     $orphanedTotal = 0
 
     foreach ($c in $Collections) {
         $id = [string]$c.CollectionID
-        $isBuiltIn = $id.StartsWith('SMS', [System.StringComparison]::OrdinalIgnoreCase)
+        $builtInValue = Get-AuditorRowValue -Row $c -Name 'IsBuiltInValue'
+        $isBuiltIn = ($null -ne $builtInValue -and [bool]$builtInValue) -or $id.StartsWith('SMS', [System.StringComparison]::OrdinalIgnoreCase)
         $isEmpty = ([int]$c.MemberCount -eq 0)
         $isIncremental = ([int]$c.RefreshTypeCode -in @(4, 6))
         if ($isIncremental) { $incrementalTotal++ }
@@ -707,7 +1105,7 @@ function New-CollectionAuditData {
         $deployCount = if ($deploymentsByColl.ContainsKey($id)) { $deploymentsByColl[$id].Count } else { 0 }
         $adminCount = if ($uniqueAdminCountByColl.ContainsKey($id)) { $uniqueAdminCountByColl[$id].Count } else { 0 }
 
-        # Count distinct dependent collections (a collection could both limit to and include another).
+        # Count distinct referencing collections (one collection can reference another in more than one way).
         $distinctDeps = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($dl in $depList) { [void]$distinctDeps.Add([string]$dl.DependentCollectionID) }
         $depCount = $distinctDeps.Count
@@ -724,13 +1122,25 @@ function New-CollectionAuditData {
         if ($isEmpty) { $flags.Add('Empty') }
         if ($isIncremental) { $flags.Add('Incremental') }
         if ($noDeployments) { $flags.Add('NoDeploys') }
-        if ($noDependents) { $flags.Add('NoDeps') }
+        if ($noDependents) { $flags.Add('NotReferenced') }
         if ($noAdminRefs) { $flags.Add('NoAdmins') }
 
+        $lastChange = Format-AuditTimestamp -Value (Get-AuditorRowValue -Row $c -Name 'LastChangeTime')
+        if (-not $lastChange -and $SettingsMap.ContainsKey($id)) {
+            foreach ($setting in @($SettingsMap[$id])) {
+                if ([string]$setting.Name -in @('LastChangeTime', 'LastModificationTime', 'LastModifiedTime', 'LastModified')) {
+                    $lastChange = [string]$setting.Value
+                    break
+                }
+            }
+        }
         $lastActivity = Format-AuditTimestamp -Value $c.LastRefreshTime
+        if (-not $lastActivity) { $lastActivity = $lastChange }
         if (-not $lastActivity) {
             $lastActivity = Format-AuditTimestamp -Value $c.LastMemberChangeTime
         }
+        $windowCount = if ($windowsMap.ContainsKey($id)) { @($windowsMap[$id]).Count } else { 0 }
+        if ($windowCount -gt 0) { $flags.Add('MaintenanceWindow') }
         $limitText = if (-not [string]::IsNullOrWhiteSpace([string]$c.LimitToCollectionName)) {
             [string]$c.LimitToCollectionName
         }
@@ -752,6 +1162,9 @@ function New-CollectionAuditData {
                 RefreshTypeCode = [int]$c.RefreshTypeCode
                 RefreshTypeText = ConvertTo-RefreshTypeText -RefreshType ([int]$c.RefreshTypeCode)
                 LastActivityTime = $lastActivity
+                LastRefreshTime = Format-AuditTimestamp -Value $c.LastRefreshTime
+                LastChangeTime = $lastChange
+                MaintenanceWindowCount = $windowCount
                 LimitToCollectionID = [string]$c.LimitToCollectionID
                 LimitToCollectionName = [string]$c.LimitToCollectionName
                 LimitingCollection = $limitText
@@ -784,6 +1197,10 @@ function New-CollectionAuditData {
         DeploymentsByCollection = $deploysMap
         AdminsByCollection = $adminsMap
         QueriesByCollection = $queriesMap
+        MaintenanceWindowsByCollection = $windowsMap
+        MaintenanceWindowsAvailable = $MaintenanceWindowsAvailable
+        SettingsByCollection = $SettingsMap
+        SettingsAvailable = $SettingsAvailable
         EffectiveDependencies = $effectiveDeps.ToArray()
         IncrementalCount = $incrementalTotal
         OrphanedCount = $orphanedTotal
@@ -798,17 +1215,19 @@ function Read-FullCollectionAudit {
     $conn = Open-AuditorSqlConnection -SqlServer $SqlServer -DatabaseName $DatabaseName
     try {
         $collections = @(Read-AuditCollections -Connection $conn)
-        $deps = Read-AuditDependencies -Connection $conn
+        $deps = Read-AuditDependencies -Connection $conn -Collections $collections
         $deploys = Read-AuditDeployments -Connection $conn
-        $admins = Read-AuditAdminAssignments -Connection $conn
+        $admins = Read-AuditAdminAssignments -Connection $conn -Collections $collections
         $queries = Read-AuditQueryRules -Connection $conn
         $folders = Read-AuditFolderPaths -Connection $conn
+        $windows = Read-AuditMaintenanceWindows -Connection $conn
+        $settings = Read-AuditCollectionSetting -Connection $conn
     }
     finally {
         $conn.Dispose()
     }
 
-    Write-AuditorLog -Stage -Message 'Building audit flags and dependency index.'
+    Write-AuditorLog -Stage -Message 'Building audit flags and indexing limiting collection and include/exclude membership rule references.'
     $auditParams = @{
         Collections = $collections
         Dependencies = $deps.Rows
@@ -817,11 +1236,27 @@ function Read-FullCollectionAudit {
         AdminAssignments = $admins.Rows
         QueryRules = $queries.Rows
         FolderMap = $folders.Map
+        MaintenanceWindows = $windows.Rows
+        MaintenanceWindowsAvailable = ([bool]$windows.Available)
+        SettingsMap = $settings.Map
+        SettingsAvailable = ([bool]$settings.Available)
     }
     $audit = New-CollectionAuditData @auditParams
 
     $audit | Add-Member -NotePropertyName DependenciesSource -NotePropertyValue ([string]$deps.Source) -Force
     $audit | Add-Member -NotePropertyName AdminsSource -NotePropertyValue ([string]$admins.Source) -Force
+    $warnings = New-Object 'System.Collections.Generic.List[string]'
+    if (-not $deps.Available) { $warnings.Add('Include/exclude membership rules unavailable') }
+    if (-not $admins.Available) { $warnings.Add('Admin scopes unavailable') }
+    if (-not $deploys.Available) { $warnings.Add('Deployments unavailable') }
+    if (-not $windows.Available) { $warnings.Add('Maintenance windows unavailable') }
+    if (-not $settings.Available) { $warnings.Add('Collection settings unavailable') }
+    if (-not $queries.Available) { $warnings.Add('Query rules unavailable') }
+    if (-not $folders.Available) { $warnings.Add('Folders unavailable') }
+    $audit | Add-Member -NotePropertyName Warnings -NotePropertyValue ($warnings -join ', ') -Force
+    $audit | Add-Member -NotePropertyName MembershipRulesAvailable -NotePropertyValue ([bool]$deps.Available) -Force
+    $audit | Add-Member -NotePropertyName AdminScopesAvailable -NotePropertyValue ([bool]$admins.Available) -Force
+    $audit | Add-Member -NotePropertyName DeploymentsAvailable -NotePropertyValue ([bool]$deploys.Available) -Force
     $audit | Add-Member -NotePropertyName FoldersAvailable -NotePropertyValue ([bool]$folders.Available) -Force
     return $audit
 }
@@ -848,7 +1283,7 @@ function New-CollectionDeletePlan {
     $targetSet = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($id in $selectedSet) { [void]$targetSet.Add($id) }
 
-    # Optionally pull in non-built-in external dependents transitively.
+    # Optionally add non-built-in referencing collections outside the selection, transitively.
     if ($IncludeExternalDependents) {
         $queue = New-Object 'System.Collections.Generic.Queue[string]'
         foreach ($id in $selectedSet) { $queue.Enqueue($id) }
@@ -858,6 +1293,7 @@ function New-CollectionDeletePlan {
             foreach ($dep in @($AuditData.DependentsBySource[$current])) {
                 $depId = [string]$dep.DependentCollectionID
                 if ($depId.StartsWith('SMS', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                if ($rowById.ContainsKey($depId) -and $rowById[$depId].IsBuiltIn) { continue }
                 if ($rowById.ContainsKey($depId) -and $targetSet.Add($depId)) {
                     $queue.Enqueue($depId)
                 }
@@ -865,26 +1301,34 @@ function New-CollectionDeletePlan {
         }
     }
 
-    # First pass: evaluate direct blockers (built-in or external dependents).
+    # First pass: block built-in collections and collections referenced outside the plan.
     $blockersById = @{}
     foreach ($id in $targetSet) {
         $blockers = New-Object 'System.Collections.Generic.List[string]'
         $row = $rowById[$id]
         if ($row.IsBuiltIn) {
-            $blockers.Add('Built-in collection (SMS*) cannot be deleted')
+            $blockers.Add('Built-in collection cannot be deleted')
         }
         if ($AuditData.DependentsBySource.ContainsKey($id)) {
             foreach ($dep in @($AuditData.DependentsBySource[$id])) {
                 $depId = [string]$dep.DependentCollectionID
                 if (-not $targetSet.Contains($depId)) {
-                    $blockers.Add(('External dependent: {0} ({1}) [{2}]' -f $dep.DependentCollectionName, $depId, $dep.RelationshipTypeText))
+                    $blockers.Add(('Referenced by collection outside plan: {0} ({1}) [{2}]' -f $dep.DependentCollectionName, $depId, $dep.RelationshipTypeText))
                 }
             }
+        }
+        $rulesAvailable = Get-AuditorRowValue -Row $AuditData -Name 'MembershipRulesAvailable'
+        if ($null -ne $rulesAvailable -and -not [bool]$rulesAvailable) {
+            $blockers.Add('Include/exclude membership rules could not be read; reload the audit before deleting')
+        }
+        $scopesAvailable = Get-AuditorRowValue -Row $AuditData -Name 'AdminScopesAvailable'
+        if ($StripAdminScopes -and $null -ne $scopesAvailable -and -not [bool]$scopesAvailable) {
+            $blockers.Add('Admin scope assignments could not be read; reload the audit before stripping them')
         }
         $blockersById[$id] = $blockers
     }
 
-    # Propagate blocks: if collection B depends on A and B is blocked, A cannot be deleted either.
+    # Propagate blocks: if collection B references A and B is blocked, A cannot be deleted either.
     $changed = $true
     while ($changed) {
         $changed = $false
@@ -894,14 +1338,14 @@ function New-CollectionDeletePlan {
             foreach ($dep in @($AuditData.DependentsBySource[$id])) {
                 $depId = [string]$dep.DependentCollectionID
                 if ($targetSet.Contains($depId) -and $blockersById[$depId].Count -gt 0) {
-                    $blockersById[$id].Add(('Blocked dependent: {0} ({1}) [{2}]' -f $dep.DependentCollectionName, $depId, $dep.RelationshipTypeText))
+                    $blockersById[$id].Add(('Referenced by blocked collection: {0} ({1}) [{2}]' -f $dep.DependentCollectionName, $depId, $dep.RelationshipTypeText))
                     $changed = $true
                 }
             }
         }
     }
 
-    # Order deletable collections so dependents are deleted BEFORE the collections they depend on.
+    # Delete referencing collections BEFORE the collections they reference.
     $deletable = New-Object 'System.Collections.Generic.List[string]'
     $blocked = New-Object 'System.Collections.Generic.List[string]'
     foreach ($id in ($targetSet | Sort-Object)) {
@@ -912,8 +1356,8 @@ function New-CollectionDeletePlan {
     $deletableSet = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($id in $deletable) { [void]$deletableSet.Add($id) }
 
-    # Edge: dependent -> source (dependent must come first).
-    # In-degree of node X = number of deletable dependents that must be deleted before X.
+    # Edge: referencing collection -> referenced collection (referencing collection must come first).
+    # In-degree of node X = number of deletable referencing collections that must be deleted before X.
     $inDegree = @{}
     $sourcesOf = @{}
     foreach ($id in $deletable) {
@@ -947,7 +1391,7 @@ function New-CollectionDeletePlan {
             if ($inDegree[$src] -eq 0) { $ready.Add($src) }
         }
     }
-    # If any cyclic dependencies exist, append remaining deletable IDs so retry rounds can handle/report them.
+    # If limiting collection relationships or include/exclude membership rules form cycles, append remaining IDs for retry rounds.
     foreach ($id in $deletable) {
         if (-not $orderedDeletable.Contains($id)) { $orderedDeletable.Add($id) }
     }
@@ -981,7 +1425,38 @@ function New-CollectionDeletePlan {
         $deployNames = @($deploys | ForEach-Object { [string]$_.SoftwareName } | Select-Object -Unique)
         $deploySummary = if ($deploys.Count -eq 0) { 'None' } else { ('{0}: {1}' -f $deploys.Count, ($deployNames -join ', ')) }
 
-        $sourceLabel = if ($selectedSet.Contains($id)) { 'Selected' } else { 'Auto-added dependent' }
+        $planWarnings = New-Object 'System.Collections.Generic.List[string]'
+        $windowCount = 0
+        $allWindows = Get-AuditorRowValue -Row $AuditData -Name 'MaintenanceWindowsByCollection'
+        if ($null -ne $allWindows -and $allWindows.ContainsKey($id)) {
+            $windowNames = New-Object 'System.Collections.Generic.List[string]'
+            foreach ($w in @($allWindows[$id])) {
+                $windowCount++
+                $wn = [string]$w.Name
+                if (-not $wn) { $wn = [string]$w.Description }
+                if (-not $wn) { $wn = 'Unnamed maintenance window' }
+                $windowNames.Add($wn)
+            }
+            if ($windowCount -gt 0) {
+                $planWarnings.Add(('Warning: {0} maintenance window(s) will be removed: {1}' -f $windowCount, ($windowNames -join ', ')))
+            }
+        }
+        $windowsAvailable = Get-AuditorRowValue -Row $AuditData -Name 'MaintenanceWindowsAvailable'
+        if ($null -ne $windowsAvailable -and -not [bool]$windowsAvailable) {
+            $planWarnings.Add('Warning: Maintenance windows could not be read')
+        }
+        $deploymentsAvailable = Get-AuditorRowValue -Row $AuditData -Name 'DeploymentsAvailable'
+        if ($null -ne $deploymentsAvailable -and -not [bool]$deploymentsAvailable) {
+            $planWarnings.Add('Warning: Deployments could not be read')
+            $deploySummary = 'Unavailable'
+        }
+        $scopesAvailable = Get-AuditorRowValue -Row $AuditData -Name 'AdminScopesAvailable'
+        if ($null -ne $scopesAvailable -and -not [bool]$scopesAvailable) {
+            $planWarnings.Add('Warning: Admin scope assignments could not be read')
+            $adminSummary = 'Unavailable'
+        }
+
+        $sourceLabel = if ($selectedSet.Contains($id)) { 'Selected' } else { 'Auto-added referencing collection' }
         $plan.Add([pscustomobject]@{
                 Order = if ($canDelete) { $order } else { 0 }
                 CollectionID = $id
@@ -997,6 +1472,8 @@ function New-CollectionDeletePlan {
                 DeploymentSummary = $deploySummary
                 Blockers = $blockersById[$id].ToArray()
                 BlockersText = ($blockersById[$id] -join '; ')
+                Warnings = ($planWarnings -join '; ')
+                MaintenanceWindowCount = $windowCount
                 Status = if ($canDelete) { 'Ready' } else { 'Blocked' }
             })
     }
@@ -1024,6 +1501,10 @@ function Invoke-CollectionDeletePlan {
 
     $pending = New-Object 'System.Collections.Generic.List[object]'
     foreach ($item in $Plan) {
+        $warning = [string](Get-AuditorRowValue -Row $item -Name 'Warnings')
+        if ($item.CanDelete -and $warning) {
+            Write-AuditorLog ('WARNING {0} ({1}): {2}' -f $item.Name, $item.CollectionID, $warning)
+        }
         if (-not $item.CanDelete) {
             $blocked++
             $item.Status = 'Blocked'
@@ -1152,16 +1633,19 @@ function Export-AuditCsv {
                 MemberCount = $_.MemberCount
                 RefreshType = $_.RefreshTypeText
                 LastActivityTime = $_.LastActivityTime
+                LastRefreshTime = [string](Get-AuditorRowValue -Row $_ -Name 'LastRefreshTime')
+                LastChangeTime = [string](Get-AuditorRowValue -Row $_ -Name 'LastChangeTime')
                 LimitingCollection = $_.LimitingCollection
                 LimitingCollectionID = $_.LimitToCollectionID
                 DeploymentCount = $_.DeploymentCount
                 AdminUserCount = $_.AdminUserCount
-                DependentCount = $_.DependentCount
+                ReferencingCollectionCount = $_.DependentCount
+                MaintenanceWindowCount = Get-AuditorInt -Row $_ -Name 'MaintenanceWindowCount'
                 IsBuiltIn = $_.IsBuiltIn
                 IsEmpty = $_.IsEmpty
                 IsIncremental = $_.IsIncremental
                 NoDeployments = $_.NoDeployments
-                NoDependents = $_.NoDependents
+                NotReferencedByCollections = $_.NoDependents
                 NoAdminRefs = $_.NoAdminRefs
                 LooksOrphaned = $_.LooksOrphaned
                 Flags = $_.FlagsText
@@ -1189,6 +1673,8 @@ function Export-DeletePlanCsv {
                 DeploymentCount = $_.DeploymentCount
                 DeploymentsRemoved = $_.DeploymentSummary
                 Blockers = $_.BlockersText
+                Warnings = [string](Get-AuditorRowValue -Row $_ -Name 'Warnings')
+                MaintenanceWindowCount = Get-AuditorInt -Row $_ -Name 'MaintenanceWindowCount'
                 Status = $_.Status
             }
         })
@@ -1532,6 +2018,9 @@ public class CollectionAuditorRow : INotifyPropertyChanged {
     public int RefreshTypeCode { get; set; }
     public string RefreshTypeText { get; set; }
     public string LastActivityTime { get; set; }
+    public string LastRefreshTime { get; set; }
+    public string LastChangeTime { get; set; }
+    public int MaintenanceWindowCount { get; set; }
     public string LimitToCollectionID { get; set; }
     public string LimitToCollectionName { get; set; }
     public string LimitingCollection { get; set; }
@@ -1562,6 +2051,8 @@ public class CollectionAuditorPlanRow : INotifyPropertyChanged {
     public int DeploymentCount { get; set; }
     public string DeploymentSummary { get; set; }
     public string BlockersText { get; set; }
+    public string Warnings { get; set; }
+    public int MaintenanceWindowCount { get; set; }
     public string Status {
         get { return _status; }
         set {
@@ -1602,6 +2093,20 @@ public class CollectionAuditorDependentRow {
     public string RelationshipTypeText { get; set; }
 }
 
+public class CollectionAuditorWindowRow {
+    public string CollectionID { get; set; }
+    public string Name { get; set; }
+    public string Description { get; set; }
+    public string StartTime { get; set; }
+    public string Duration { get; set; }
+    public string Enabled { get; set; }
+}
+
+public class CollectionAuditorSettingRow {
+    public string Name { get; set; }
+    public string Value { get; set; }
+}
+
 public class CollectionAuditorQueryRow {
     public string CollectionID { get; set; }
     public string RuleName { get; set; }
@@ -1628,6 +2133,9 @@ function ConvertTo-AuditorRowList {
         $item.RefreshTypeCode = [int]$r.RefreshTypeCode
         $item.RefreshTypeText = [string]$r.RefreshTypeText
         $item.LastActivityTime = [string]$r.LastActivityTime
+        $item.LastRefreshTime = [string](Get-AuditorRowValue -Row $r -Name 'LastRefreshTime')
+        $item.LastChangeTime = [string](Get-AuditorRowValue -Row $r -Name 'LastChangeTime')
+        $item.MaintenanceWindowCount = Get-AuditorInt -Row $r -Name 'MaintenanceWindowCount'
         $item.LimitToCollectionID = [string]$r.LimitToCollectionID
         $item.LimitToCollectionName = [string]$r.LimitToCollectionName
         $item.LimitingCollection = [string]$r.LimitingCollection
@@ -1665,6 +2173,8 @@ function ConvertTo-AuditorPlanRowList {
         $item.DeploymentCount = [int]$p.DeploymentCount
         $item.DeploymentSummary = [string]$p.DeploymentSummary
         $item.BlockersText = [string]$p.BlockersText
+        $item.Warnings = [string](Get-AuditorRowValue -Row $p -Name 'Warnings')
+        $item.MaintenanceWindowCount = Get-AuditorInt -Row $p -Name 'MaintenanceWindowCount'
         $item.Status = [string]$p.Status
         $item.AdminUsers = @($p.AdminUsers)
         $item.Deployments = @($p.Deployments)
@@ -1731,6 +2241,7 @@ foreach ($name in @(
         'BorderIncrementalBanner', 'TxtAuditSummary', 'TxtIncrementalSummary',
         'GridAudit', 'TabBottom',
         'GridDetailAdmins', 'GridDetailDeployments', 'GridDetailDependents', 'GridDetailQueries',
+        'GridDetailWindows', 'GridDetailSettings', 'TxtDetailLimitingCollection',
         'GridPlan', 'TxtLog'
     )) {
     $ui[$name] = $window.FindName($name)
@@ -1795,6 +2306,10 @@ function Update-AuditBanner {
     $shown = if ($null -ne $script:auditView) { @($script:auditView).Count } else { $total }
     $checked = @($script:auditData.Rows | Where-Object { $_.Selected }).Count
     $ui.TxtAuditSummary.Text = ('Showing {0} of {1} collections | {2} orphaned | {3} checked' -f $shown, $total, $script:auditData.OrphanedCount, $checked)
+    $auditWarnings = [string](Get-AuditorRowValue -Row $script:auditData -Name 'Warnings')
+    if ($auditWarnings) {
+        $ui.TxtAuditSummary.Text += ' | WARNING: ' + $auditWarnings
+    }
 
     $inc = [int]$script:auditData.IncrementalCount
     $ui.TxtIncrementalSummary.Text = ('Incremental: {0} / 200 recommended max (Microsoft Learn)' -f $inc)
@@ -1868,6 +2383,9 @@ function Show-SelectedCollectionDetails {
         $ui.GridDetailDeployments.ItemsSource = $null
         $ui.GridDetailDependents.ItemsSource = $null
         $ui.GridDetailQueries.ItemsSource = $null
+        $ui.GridDetailWindows.ItemsSource = $null
+        $ui.GridDetailSettings.ItemsSource = $null
+        $ui.TxtDetailLimitingCollection.Text = ''
         return
     }
     Initialize-AuditorRowTypes
@@ -1908,6 +2426,62 @@ function Show-SelectedCollectionDetails {
     $ui.GridDetailDeployments.ItemsSource = $depList
     $ui.GridDetailDependents.ItemsSource = $chList
     $ui.GridDetailQueries.ItemsSource = $qList
+
+    $limit = [string]$selected.LimitToCollectionID
+    $limitText = 'None'
+    if ($limit) {
+        $limitText = $limit
+        if (-not [string]::IsNullOrWhiteSpace([string]$selected.LimitToCollectionName)) {
+            $limitText = ('{0} ({1})' -f $selected.LimitToCollectionName, $limit)
+        }
+    }
+    $ui.TxtDetailLimitingCollection.Text = 'Limiting collection: ' + $limitText
+
+    $wList = New-Object 'System.Collections.Generic.List[CollectionAuditorWindowRow]'
+    $allWindows = Get-AuditorRowValue -Row $script:auditData -Name 'MaintenanceWindowsByCollection'
+    if ($null -ne $allWindows -and $allWindows.ContainsKey($id)) {
+        foreach ($x in @($allWindows[$id])) {
+            $r = New-Object CollectionAuditorWindowRow
+            $r.CollectionID = $id
+            $r.Name = [string]$x.Name
+            $r.Description = [string]$x.Description
+            $r.StartTime = [string]$x.StartTime
+            $r.Duration = [string]$x.Duration
+            $r.Enabled = [string]$x.Enabled
+            $wList.Add($r)
+        }
+    }
+    $sList = New-Object 'System.Collections.Generic.List[CollectionAuditorSettingRow]'
+    $initialSettings = @(
+        @('Last refresh', [string]$selected.LastRefreshTime),
+        @('Last change', [string]$selected.LastChangeTime),
+        @('Built-in', $(if ($selected.IsBuiltIn) { 'Yes' } else { 'No' }))
+    )
+    foreach ($entry in $initialSettings) {
+        $r = New-Object CollectionAuditorSettingRow
+        $r.Name = [string]$entry[0]; $r.Value = [string]$entry[1]
+        $sList.Add($r)
+    }
+    foreach ($entry in @(
+            @('Maintenance windows', (Get-AuditorRowValue -Row $script:auditData -Name 'MaintenanceWindowsAvailable')),
+            @('Collection settings', (Get-AuditorRowValue -Row $script:auditData -Name 'SettingsAvailable'))
+        )) {
+        if ($null -ne $entry[1] -and -not [bool]$entry[1]) {
+            $r = New-Object CollectionAuditorSettingRow
+            $r.Name = [string]$entry[0]; $r.Value = 'Unavailable (see Log tab)'
+            $sList.Add($r)
+        }
+    }
+    $allSettings = Get-AuditorRowValue -Row $script:auditData -Name 'SettingsByCollection'
+    if ($null -ne $allSettings -and $allSettings.ContainsKey($id)) {
+        foreach ($x in @($allSettings[$id])) {
+            $r = New-Object CollectionAuditorSettingRow
+            $r.Name = [string]$x.Name; $r.Value = [string]$x.Value
+            $sList.Add($r)
+        }
+    }
+    $ui.GridDetailWindows.ItemsSource = $wList
+    $ui.GridDetailSettings.ItemsSource = $sList
 }
 
 $script:worker = {
@@ -2436,6 +3010,11 @@ $ui.BtnPreviewDelete.Add_Click({
         $ui.TabBottom.SelectedIndex = 1
         $readyCount = @($script:currentPlan | Where-Object { $_.CanDelete }).Count
         $blockedCount = @($script:currentPlan | Where-Object { -not $_.CanDelete }).Count
+        foreach ($planItem in $script:currentPlan) {
+            if ($planItem.Warnings) {
+                Write-UiLog ('WARNING {0} ({1}): {2}' -f $planItem.Name, $planItem.CollectionID, $planItem.Warnings)
+            }
+        }
         Write-UiLog ('Delete plan built: {0} ready to delete, {1} blocked.' -f $readyCount, $blockedCount)
         Set-UiStatus -Text ('Delete plan: {0} ready, {1} blocked.' -f $readyCount, $blockedCount)
     })
@@ -2469,10 +3048,14 @@ $ui.BtnDeleteChecked.Add_Click({
 
         $deletable = @($plan | Where-Object { $_.CanDelete })
         $blocked = @($plan | Where-Object { -not $_.CanDelete })
-        $autoAdded = @($deletable | Where-Object { $_.Source -eq 'Auto-added dependent' })
+        $autoAdded = @($deletable | Where-Object { $_.Source -eq 'Auto-added referencing collection' })
         $adminCount = 0
         $deployCount = 0
+        $windowCount = 0
+        $warningCount = 0
         foreach ($item in $deletable) {
+            $windowCount += [int]$item.MaintenanceWindowCount
+            if ($item.Warnings) { $warningCount++ }
             if ($strip) { $adminCount += [int]$item.AdminCount }
             $deployCount += [int]$item.DeploymentCount
         }
@@ -2492,15 +3075,17 @@ $ui.BtnDeleteChecked.Add_Click({
             ('Mode: {0}' -f $modeText),
             '',
             ('Collections to delete          : {0}' -f $deletable.Count),
-            ('Auto-added external dependents : {0}' -f $autoAdded.Count),
+            ('Auto-added collections using this as limiting collection or in include/exclude membership rules: {0}' -f $autoAdded.Count),
             ('Blocked / skipped              : {0}' -f $blocked.Count),
             ('Admin scope assignments to strip: {0}' -f $adminCount),
             ('Targeted deployments removed   : {0}' -f $deployCount),
+            ('Maintenance windows removed    : {0}' -f $windowCount),
+            ('Collections with warnings      : {0} (see Delete Plan)' -f $warningCount),
             '',
             'Proceed?'
         ) -join [Environment]::NewLine
 
-        $icon = if ($dryRun) { [System.Windows.MessageBoxImage]::Information } else { [System.Windows.MessageBoxImage]::Warning }
+        $icon = if ($dryRun -and $warningCount -eq 0) { [System.Windows.MessageBoxImage]::Information } else { [System.Windows.MessageBoxImage]::Warning }
         $answer = [System.Windows.MessageBox]::Show($prompt, 'Confirm Collection Delete', [System.Windows.MessageBoxButton]::YesNo, $icon)
         if ($answer -ne [System.Windows.MessageBoxResult]::Yes) {
             Write-UiLog 'Delete cancelled at confirmation dialog.'

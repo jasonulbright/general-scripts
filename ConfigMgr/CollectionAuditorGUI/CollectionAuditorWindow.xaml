@@ -60,11 +60,13 @@
                             <ComboBoxItem Content="Device" />
                             <ComboBoxItem Content="User" />
                         </ComboBox>
-                        <CheckBox x:Name="ChkHideBuiltIn" Content="Hide built-in (SMS*) collections" IsChecked="True" />
+                        <CheckBox x:Name="ChkHideBuiltIn" Content="Hide built-in collections" IsChecked="True" />
                         <CheckBox x:Name="ChkFilterEmpty" Content="Empty (0 members)" />
                         <CheckBox x:Name="ChkFilterIncremental" Content="Incremental enabled" />
                         <CheckBox x:Name="ChkFilterNoDeployments" Content="No deployments" />
-                        <CheckBox x:Name="ChkFilterNoDependents" Content="No dependents" />
+                        <CheckBox x:Name="ChkFilterNoDependents">
+                            <TextBlock Text="Not used as limiting collection or in include/exclude membership rules" TextWrapping="Wrap" />
+                        </CheckBox>
                         <CheckBox x:Name="ChkFilterNoAdmins" Content="Not referenced by any admin" />
                         <CheckBox x:Name="ChkFilterOrphaned" Content="Looks orphaned" />
                         <WrapPanel Margin="0,4,0,0">
@@ -78,7 +80,9 @@
                 <GroupBox Header="Mass Delete">
                     <StackPanel>
                         <CheckBox x:Name="ChkStripAdmins" Content="Strip admin scope assignments" IsChecked="True" />
-                        <CheckBox x:Name="ChkIncludeExternal" Content="Include external dependent collections" IsChecked="False" />
+                        <CheckBox x:Name="ChkIncludeExternal" IsChecked="False">
+                            <TextBlock Text="Also delete collections that use these as limiting collection or reference them in include/exclude membership rules" TextWrapping="Wrap" />
+                        </CheckBox>
                         <CheckBox x:Name="ChkDryRun" Content="Dry run (no changes made)" IsChecked="True" />
                         <WrapPanel Margin="0,6,0,0">
                             <Button x:Name="BtnPreviewDelete" Content="Preview Delete Plan" />
@@ -127,11 +131,13 @@
                     <DataGridTextColumn Header="Folder" Binding="{Binding FolderPath}" IsReadOnly="True" Width="170" />
                     <DataGridTextColumn Header="Members" Binding="{Binding MemberCount}" IsReadOnly="True" Width="70" />
                     <DataGridTextColumn Header="Refresh" Binding="{Binding RefreshTypeText}" IsReadOnly="True" Width="118" />
-                    <DataGridTextColumn Header="Last Refresh / Change" Binding="{Binding LastActivityTime}" IsReadOnly="True" Width="140" />
+                    <DataGridTextColumn Header="Last Refresh" Binding="{Binding LastRefreshTime}" IsReadOnly="True" Width="130" />
+                    <DataGridTextColumn Header="Last Change" Binding="{Binding LastChangeTime}" IsReadOnly="True" Width="130" />
                     <DataGridTextColumn Header="Limiting Collection" Binding="{Binding LimitingCollection}" IsReadOnly="True" Width="165" />
                     <DataGridTextColumn Header="Deploys" Binding="{Binding DeploymentCount}" IsReadOnly="True" Width="62" />
                     <DataGridTextColumn Header="Admins" Binding="{Binding AdminUserCount}" IsReadOnly="True" Width="60" />
-                    <DataGridTextColumn Header="Deps" Binding="{Binding DependentCount}" IsReadOnly="True" Width="54" />
+                    <DataGridTextColumn Header="Referencing Collections" Binding="{Binding DependentCount}" IsReadOnly="True" Width="150" />
+                    <DataGridTextColumn Header="Maintenance Windows" Binding="{Binding MaintenanceWindowCount}" IsReadOnly="True" Width="145" />
                     <DataGridTextColumn Header="Flags" Binding="{Binding FlagsText}" IsReadOnly="True" Width="*" />
                 </DataGrid.Columns>
             </DataGrid>
@@ -171,24 +177,51 @@
                             </DataGrid>
                         </GroupBox>
 
-                        <GroupBox Grid.Row="1" Grid.Column="0" Header="Dependent Collections (Limit / Include / Exclude)" Margin="0,4,4,0">
-                            <DataGrid x:Name="GridDetailDependents" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" GridLinesVisibility="Horizontal">
-                                <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Dependent Collection" Binding="{Binding DependentCollectionName}" Width="*" />
-                                    <DataGridTextColumn Header="ID" Binding="{Binding DependentCollectionID}" Width="85" />
-                                    <DataGridTextColumn Header="Relationship" Binding="{Binding RelationshipTypeText}" Width="90" />
-                                </DataGrid.Columns>
-                            </DataGrid>
+                        <GroupBox Grid.Row="1" Grid.Column="0" Margin="0,4,4,0">
+                            <GroupBox.Header>
+                                <TextBlock Text="Limiting collection and include/exclude membership rules that reference this collection" TextWrapping="Wrap" />
+                            </GroupBox.Header>
+                            <DockPanel>
+                                <TextBlock x:Name="TxtDetailLimitingCollection" DockPanel.Dock="Top" Margin="4" />
+                                <DataGrid x:Name="GridDetailDependents" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" GridLinesVisibility="Horizontal">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Referencing Collection" Binding="{Binding DependentCollectionName}" Width="*" />
+                                        <DataGridTextColumn Header="ID" Binding="{Binding DependentCollectionID}" Width="85" />
+                                        <DataGridTextColumn Header="Limiting collection / Membership rule" Binding="{Binding RelationshipTypeText}" Width="220" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </DockPanel>
                         </GroupBox>
 
-                        <GroupBox Grid.Row="1" Grid.Column="1" Header="Query Rules" Margin="4,4,0,0">
-                            <DataGrid x:Name="GridDetailQueries" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" GridLinesVisibility="Horizontal">
-                                <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Rule Name" Binding="{Binding RuleName}" Width="140" />
-                                    <DataGridTextColumn Header="WQL Query" Binding="{Binding QueryExpression}" Width="*" />
-                                </DataGrid.Columns>
-                            </DataGrid>
-                        </GroupBox>
+                        <TabControl Grid.Row="1" Grid.Column="1" Margin="4,4,0,0">
+                            <TabItem Header="Query Rules">
+                                <DataGrid x:Name="GridDetailQueries" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" GridLinesVisibility="Horizontal">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Rule Name" Binding="{Binding RuleName}" Width="140" />
+                                        <DataGridTextColumn Header="WQL Query" Binding="{Binding QueryExpression}" Width="*" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
+                            <TabItem Header="Maintenance Windows">
+                                <DataGrid x:Name="GridDetailWindows" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" GridLinesVisibility="Horizontal">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*" />
+                                        <DataGridTextColumn Header="Description" Binding="{Binding Description}" Width="*" />
+                                        <DataGridTextColumn Header="Start Time" Binding="{Binding StartTime}" Width="135" />
+                                        <DataGridTextColumn Header="Duration" Binding="{Binding Duration}" Width="85" />
+                                        <DataGridTextColumn Header="Enabled" Binding="{Binding Enabled}" Width="70" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
+                            <TabItem Header="Collection Settings">
+                                <DataGrid x:Name="GridDetailSettings" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" GridLinesVisibility="Horizontal">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Setting" Binding="{Binding Name}" Width="*" />
+                                        <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="*" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
+                        </TabControl>
                     </Grid>
                 </TabItem>
 
@@ -201,6 +234,7 @@
                             <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="135" />
                             <DataGridTextColumn Header="Admins to Strip" Binding="{Binding AdminSummary}" Width="170" />
                             <DataGridTextColumn Header="Deployments Removed" Binding="{Binding DeploymentSummary}" Width="170" />
+                            <DataGridTextColumn Header="Warnings" Binding="{Binding Warnings}" Width="320" />
                             <DataGridTextColumn Header="Blockers" Binding="{Binding BlockersText}" Width="220" />
                             <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="*" />
                         </DataGrid.Columns>
