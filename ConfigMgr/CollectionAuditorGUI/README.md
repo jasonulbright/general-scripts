@@ -139,11 +139,11 @@ Off by default. When checked, an outside collection that refers to a collection 
 - Outside built-in collections, and outside collections whose collection type is unknown, still block deletion.
 - Removing an exclude membership rule is listed as a warning, naming the outside collection, when the collection being deleted has members or its member count is unknown. Microsoft Learn: "When you remove an exclude membership rule from a collection, resources may become members of the collection. This action can cause any software or configuration deployment to apply to resources in the previously excluded collection." Exclude membership rules for collections with 0 members, and all include membership rules, are listed as rule removals without a warning.
 - Order: remove membership rules, remove collections from administrative users, delete collections. If a membership rule cannot be removed, the collection is blocked and is not deleted.
-- Dry run logs each membership rule that would be removed. The Delete Plan grid and its CSV export list the rules in **Membership Rules to Remove** / `MembershipRulesToRemove`.
+- WhatIf mode logs each membership rule that would be removed. The Delete Plan grid and its CSV export list the rules in **Membership Rules to Remove** / `MembershipRulesToRemove`.
 
 ### Safety rules and deletion order
 
-- **Dry run is on by default.** **Dry run for all actions (no changes made)** in the **Actions** section applies to Delete, **Remove incremental updates**, and **Remove scheduled updates**. Uncheck it only after reviewing the **Delete Plan / Results** tab or the preview for the update action.
+- **WhatIf mode is on by default.** **WhatIf for all actions (no changes made)** in the **Actions** section applies to Delete, **Remove incremental updates**, and **Remove scheduled updates**. Uncheck it only after reviewing the **Delete Plan / Results** tab or the preview for the update action.
 - **Built-in collections are always refused.** `v_Collections.IsBuiltIn` is the primary check; IDs starting with `SMS` remain protected as well.
 - **Maintenance windows produce a warning, not a blocker.** The delete plan, confirmation dialog, log, and plan CSV show maintenance windows defined on the collection.
 - **Missing include/exclude membership rule data blocks deletion.** If neither membership rule source can be read, the plan blocks deletion. If admin scope assignments cannot be read, deletion is blocked while **Remove collection from administrative users** is checked.
@@ -166,7 +166,7 @@ Off by default. When checked, an outside collection that refers to a collection 
 
 User collections, built-in collections, and collections without incremental updates are skipped and listed in the log.
 
-The change uses [Set-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/set-cmcollection) with `-CollectionId` and `-RefreshType Periodic` or `Manual`. For a collection changing to Periodic, the existing `RefreshSchedule` is read before the change and checked afterward. Dry run logs the changes without making them. Errors are caught per collection, and the log ends with a summary. Successfully changed rows are updated in the grid.
+The change uses [Set-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/set-cmcollection) with `-CollectionId` and `-RefreshType Periodic` or `Manual`. For a collection changing to Periodic, the existing `RefreshSchedule` is read before the change and checked afterward. WhatIf mode logs the changes without making them. Errors are caught per collection, and the log ends with a summary. Successfully changed rows are updated in the grid.
 
 ## Remove scheduled updates
 
@@ -183,7 +183,7 @@ Before changing a collection, the tool reads it with `Get-CMCollection -Id`, loa
 
 The change uses [Set-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/set-cmcollection) with `-CollectionId` and `-RefreshType Manual` or `Continuous`. [Microsoft Learn](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) states that when **Schedule a full update on this collection** is disabled, the site clears the schedule. The tool reads each collection back to confirm the refresh type and that `RefreshSchedule` is empty. `Set-CMCollection -RefreshSchedule` sets a schedule and does not document how to clear one. If the stored schedule remains, the tool clears the read/write `RefreshSchedule` property of [SMS_Collection](https://learn.microsoft.com/en-us/intune/configmgr/develop/reference/core/clients/collections/sms_collection-server-wmi-class) through the [SMS Provider](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/how-to-modify-a-configuration-manager-object-by-using-managed-code) and reads the collection again.
 
-Dry run logs the changes without making them. Errors are caught per collection, and the log ends with a summary. Rows whose new refresh type was confirmed are updated in the grid.
+WhatIf mode logs the changes without making them. Errors are caught per collection, and the log ends with a summary. Rows whose new refresh type was confirmed are updated in the grid.
 
 ## Export
 
@@ -213,7 +213,7 @@ Dry run logs the changes without making them. Errors are caught per collection, 
 | Remove incremental updates | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections)<br>[Set-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/set-cmcollection) |
 | Scheduled full update without query or include/exclude rules; Flag: Scheduled full update without query or include/exclude rules; selected collection details | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
 | Remove scheduled updates | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections)<br>[Set-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/set-cmcollection) |
-| Dry run for all actions (no changes made) | None |
+| WhatIf for all actions (no changes made) | [About common parameters](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_commonparameters#-whatif) |
 | Preview Delete Plan | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
 | Delete Checked | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections)<br>[Remove-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmcollection) |
 | Export Audit CSV | None |

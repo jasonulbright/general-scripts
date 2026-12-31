@@ -85,10 +85,10 @@
                         </DockPanel>
                         <TextBlock Text="Refresh every (days)" />
                         <TextBox x:Name="TxtRefreshDays" Text="7" ToolTip="Schedule a full update on this collection: Schedule a regular full evaluation of the collection membership. Enter the number of days between full evaluations." />
-                        <CheckBox x:Name="ChkDryRun" Content="Dry run (do not create or change anything)" IsChecked="True" Margin="0,4,0,6" ToolTip="Reports what would be created, refreshed, or deployed, and changes nothing." />
+                        <CheckBox x:Name="ChkDryRun" Content="WhatIf (do not create or change anything)" IsChecked="True" Margin="0,4,0,6" ToolTip="Like PowerShell -WhatIf, this shows what would be created, refreshed, or deployed without running those actions. When unchecked, the actions make changes in Configuration Manager." />
                         <WrapPanel>
                             <Button x:Name="BtnPreview" Content="Preview" ToolTip="Show the device collections and query rules that would be created for the checked applications. It makes no changes." />
-                            <Button x:Name="BtnCreate" Content="Create collections" ToolTip="Create device collections for the checked applications. Collections are groupings of users or devices. Existing collections with the same name are skipped. If Dry run is checked, no changes are made." />
+                            <Button x:Name="BtnCreate" Content="Create collections" ToolTip="Create device collections for the checked applications. Collections are groupings of users or devices. Existing collections with the same name are skipped. If WhatIf is checked, no changes are made." />
                             <Button x:Name="BtnRefreshRules" Content="Refresh rules" ToolTip="Rebuild the query rules of existing collections from the current discovery, removing their existing query rules and adding the new rule. Query rule: Dynamically update the membership of a collection based on a query that Configuration Manager runs on a schedule." />
                         </WrapPanel>
                     </StackPanel>

@@ -718,8 +718,8 @@ function New-PlannedCollections {
                 continue
             }
             if ($DryRun) {
-                $plan.Status = 'Dry run'
-                Write-CreatorActionLog -Log $log -Message (('Dry run, would create: {0}' -f $plan.Name))
+                $plan.Status = 'WhatIf'
+                Write-CreatorActionLog -Log $log -Message (('What if: Performing the operation "Create device collection" on target "{0}".' -f $plan.Name))
                 continue
             }
             $col = New-CMDeviceCollection -Name $plan.Name -LimitingCollectionName $LimitingCollectionName -RefreshType Periodic -RefreshSchedule $schedule -Comment ('Created by Collection creator for {0}' -f $plan.Name) -ErrorAction Stop
@@ -758,8 +758,8 @@ function Update-PlannedCollectionRules {
             }
             $plan.Exists = $true
             if ($DryRun) {
-                $plan.Status = 'Dry run'
-                Write-CreatorActionLog -Log $log -Message (('Dry run, would refresh the query rule: {0}' -f $plan.Name))
+                $plan.Status = 'WhatIf'
+                Write-CreatorActionLog -Log $log -Message (('What if: Performing the operation "Refresh query rule" on target "{0}".' -f $plan.Name))
                 continue
             }
             $rules = @(Get-CMDeviceCollectionQueryMembershipRule -CollectionName $plan.Name -ErrorAction Stop | Where-Object { $null -ne $_ })
@@ -803,7 +803,7 @@ function New-RequiredInstallDeployment {
         return ('Deployment already exists, skipped: {0} -> {1}' -f $ApplicationName, $CollectionName)
     }
     if ($DryRun) {
-        return ('Dry run, would deploy {0} as Required install to {1}, deadline {2}' -f $ApplicationName, $CollectionName, $Deadline)
+        return ('What if: Performing the operation "Deploy {0} as Required install, deadline {2}" on target "{1}".' -f $ApplicationName, $CollectionName, $Deadline)
     }
     $now = Get-Date
     New-CMApplicationDeployment -Name $ApplicationName -CollectionName $CollectionName -DeployAction Install -DeployPurpose Required -AvailableDateTime $now -DeadlineDateTime $Deadline -TimeBaseOn LocalTime -ErrorAction Stop | Out-Null

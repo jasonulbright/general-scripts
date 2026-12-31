@@ -1958,24 +1958,24 @@ function Invoke-CollectionDeletePlan {
         foreach ($item in $pending) {
             foreach ($rule in @(Get-AuditorPlanRuleRemoval -Item $item)) {
                 if ($null -eq $rule) { continue }
-                $rule.Status = 'DryRun'
+                $rule.Status = 'WhatIf'
                 $parameter = if ([int]$rule.RelationshipType -eq 2) { 'IncludeCollectionId' } else { 'ExcludeCollectionId' }
-                Write-AuditorLog ('DRY RUN: Would {0}. {1} -CollectionId {2} -{3} {4} -Force' -f ($rule.Description.Substring(0, 1).ToLowerInvariant() + $rule.Description.Substring(1)), $rule.Command, $rule.CollectionID, $parameter, $rule.ReferencedCollectionID)
+                Write-AuditorLog ('What if: Performing the operation "{0}" on target "{1} ({2})". {3} -CollectionId {2} -{4} {5} -Force' -f $rule.Description, $rule.CollectionName, $rule.CollectionID, $rule.Command, $parameter, $rule.ReferencedCollectionID)
             }
             if (@(Get-AuditorPlanRuleRemoval -Item $item).Count -gt 0) { ConvertTo-AuditorRuleRemovalText -Item $item }
         }
         foreach ($item in $pending) {
             $dryRunCount++
-            $item.Status = 'DryRun'
+            $item.Status = 'WhatIf'
             if ($StripAdminScopes -and $item.AdminCount -gt 0) {
-                Write-AuditorLog ('DRY RUN: Would remove collection from {0} administrative user(s): {1} ({2}). Administrative users: {3}' -f $item.AdminCount, $item.Name, $item.CollectionID, $item.AdminSummary)
+                Write-AuditorLog ('What if: Performing the operation "Remove collection from {0} administrative user(s)" on target "{1} ({2})". Administrative users: {3}' -f $item.AdminCount, $item.Name, $item.CollectionID, $item.AdminSummary)
             }
             if ($item.DeploymentCount -gt 0) {
-                Write-AuditorLog ('DRY RUN: Deleting {0} ({1}) would also remove {2} deployment(s): {3}' -f $item.Name, $item.CollectionID, $item.DeploymentCount, $item.DeploymentSummary)
+                Write-AuditorLog ('What if: Deleting {0} ({1}) would also remove {2} deployment(s): {3}' -f $item.Name, $item.CollectionID, $item.DeploymentCount, $item.DeploymentSummary)
             }
-            Write-AuditorLog ('DRY RUN: Would delete collection {0} ({1}).' -f $item.Name, $item.CollectionID)
+            Write-AuditorLog ('What if: Performing the operation "Delete collection" on target "{0} ({1})".' -f $item.Name, $item.CollectionID)
         }
-        Write-AuditorLog ('Dry run complete: {0} would be deleted, {1} blocked/skipped.' -f $dryRunCount, $blocked)
+        Write-AuditorLog ('Delete WhatIf complete: {0} would be deleted, {1} blocked/skipped.' -f $dryRunCount, $blocked)
         return [pscustomobject]@{
             Deleted = 0
             DryRun = $dryRunCount
@@ -2862,9 +2862,9 @@ function Invoke-AuditorRefreshRemoval {
                 throw 'The planned refresh type does not match the current refresh type.'
             }
             if ($DryRun) {
-                $item.Status = 'DryRun'
+                $item.Status = 'WhatIf'
                 $dry++
-                Write-AuditorLog ('DRY RUN: Would run Set-CMCollection -CollectionId {0} -RefreshType {1}. {2}: {3} -> {4}.' -f $id, $name, $item.Name, $item.CurrentRefreshTypeText, $item.ResultingRefreshType)
+                Write-AuditorLog ('What if: Performing the operation "Set-CMCollection -CollectionId {0} -RefreshType {1}" on target "{2} ({0})". {3} -> {4}.' -f $id, $name, $item.Name, $item.CurrentRefreshTypeText, $item.ResultingRefreshType)
                 continue
             }
 
@@ -2940,7 +2940,7 @@ function Invoke-AuditorRefreshRemoval {
     }
     $skipCount = @(@($Skipped) | Where-Object { $null -ne $_ }).Count
     $summary = if ($DryRun) {
-        ('Remove incremental updates dry run: {0} would change, {1} skipped, {2} failed.' -f $dry, $skipCount, $failed)
+        ('Remove incremental updates WhatIf: {0} would change, {1} skipped, {2} failed.' -f $dry, $skipCount, $failed)
     }
     else {
         ('Remove incremental updates: {0} changed, {1} skipped, {2} failed.' -f $changed, $skipCount, $failed)
@@ -3149,9 +3149,9 @@ function Invoke-AuditorScheduleRemoval {
                 throw 'The planned refresh type does not match the current refresh type.'
             }
             if ($DryRun) {
-                $item.Status = 'DryRun'
+                $item.Status = 'WhatIf'
                 $dry++
-                Write-AuditorLog ('DRY RUN: Would run Set-CMCollection -CollectionId {0} -RefreshType {1}. {2}: {3} -> {4}.' -f $id, $name, $item.Name, $item.CurrentRefreshTypeText, $item.ResultingRefreshType)
+                Write-AuditorLog ('What if: Performing the operation "Set-CMCollection -CollectionId {0} -RefreshType {1}" on target "{2} ({0})". {3} -> {4}.' -f $id, $name, $item.Name, $item.CurrentRefreshTypeText, $item.ResultingRefreshType)
                 continue
             }
 
@@ -3241,7 +3241,7 @@ function Invoke-AuditorScheduleRemoval {
     }
     $skipCount = @(@($Skipped) | Where-Object { $null -ne $_ }).Count + $runtimeSkipped
     $summary = if ($DryRun) {
-        ('Remove scheduled updates dry run: {0} would change, {1} skipped, {2} failed.' -f $dry, $skipCount, $failed)
+        ('Remove scheduled updates WhatIf: {0} would change, {1} skipped, {2} failed.' -f $dry, $skipCount, $failed)
     }
     else {
         ('Remove scheduled updates: {0} changed, {1} skipped, {2} failed.' -f $changed, $skipCount, $failed)
@@ -4002,7 +4002,7 @@ function Complete-UiWork {
                 $ui.GridPlan.ItemsSource = [System.Windows.Data.CollectionViewSource]::GetDefaultView($script:currentPlan)
                 $ui.TabBottom.SelectedIndex = 1
                 if ($summary.DryRun -gt 0) {
-                    Set-UiStatus -Text ('Dry run finished: {0} would delete, {1} blocked.' -f $summary.DryRun, $summary.Blocked)
+                    Set-UiStatus -Text ('WhatIf finished: {0} would delete, {1} blocked.' -f $summary.DryRun, $summary.Blocked)
                 }
                 else {
                     Set-UiStatus -Text ('Delete finished: {0} deleted, {1} blocked, {2} failed.' -f $summary.Deleted, $summary.Blocked, $summary.Failed)
@@ -4159,12 +4159,12 @@ function Show-AuditorRefreshRemovalPreview {
         $dialog.Owner = $window
         $dialog.Title = $action
         Initialize-AuditorWindowSize -TargetWindow $dialog
-        $mode = if ($dryRun) { 'DRY RUN (no changes will be made)' } else { 'LIVE (changes via ConfigMgr provider)' }
+        $mode = if ($dryRun) { 'WHATIF (no changes will be made)' } else { 'LIVE (changes via ConfigMgr provider)' }
         $previewPattern = if ($Scheduled) { '{0}. Device and user collections to change: {1}. Skipped: {2} (see Log tab).' } else { '{0}. Device collections to change: {1}. Skipped: {2} (see Log tab).' }
         $dialog.FindName('TxtPreview').Text = ($previewPattern -f $mode, @($plan.Changes).Count, @($plan.Skipped).Count)
         $dialog.FindName('GridPreview').ItemsSource = @($plan.Changes)
         $apply = $dialog.FindName('BtnApply')
-        $apply.Content = if ($dryRun) { 'Run dry run' } else { 'Apply' }
+        $apply.Content = if ($dryRun) { 'Run WhatIf' } else { 'Apply' }
         $script:refreshPreviewDialog = $dialog
         $apply.Add_Click({ $script:refreshPreviewDialog.DialogResult = $true })
         $accepted = $dialog.ShowDialog()
@@ -4344,7 +4344,7 @@ $ui.BtnDeleteChecked.Add_Click({
             }
         }
 
-        $modeText = if ($dryRun) { 'DRY RUN (no changes will be made)' } else { 'LIVE DELETE (permanent changes via ConfigMgr provider)' }
+        $modeText = if ($dryRun) { 'WHATIF (no changes will be made)' } else { 'LIVE DELETE (permanent changes via ConfigMgr provider)' }
         $promptLines = @(
             ('Mode: {0}' -f $modeText),
             '',

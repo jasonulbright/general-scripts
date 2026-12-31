@@ -49,11 +49,11 @@ LT and GT do not use WQL `<` or `>`. WQL compares versions as strings, so `10.0.
 
 The list is built from the versions discovered at that time. A version that appears later is not added to an existing LT or GT collection. Use **Refresh rules** to rebuild the query rule from the current discovery. Refresh removes the collection's query rules and adds the new rule.
 
-## Preview, dry run, and existing collections
+## Preview, WhatIf, and existing collections
 
 **Preview** lists each planned collection, its status, and the versions in its rule. It checks only the planned names, in batches of up to 500, with a filtered SQL query on `v_Collection.Name`. If that query fails, it checks each planned name with `Get-CMDeviceCollection -Name`. Select a row to see the full WQL.
 
-**Dry run** is on by default. A dry run reports what it would create, refresh, or deploy, and changes nothing.
+**WhatIf** is on by default. Like PowerShell `-WhatIf`, it shows what would be created, refreshed, or deployed without running those actions.
 
 A collection that already exists is marked **Already exists** and is skipped.
 
@@ -110,7 +110,7 @@ SQL connections time out after 15 seconds. SQL queries time out after 600 second
 | All Systems | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
 | Inventory\.NET Runtimes | [Use the Configuration Manager console](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/manage/admin-console)<br>[Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
 | 7 | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
-| Dry run (do not create or change anything) | None |
+| WhatIf (do not create or change anything) | None |
 | Preview | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
 | Create collections | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
 | Refresh rules | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
