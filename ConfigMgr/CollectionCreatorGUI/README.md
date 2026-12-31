@@ -98,6 +98,39 @@ The log pane shows progress while a run is active. The background worker writes 
 
 SQL connections time out after 15 seconds. SQL queries time out after 600 seconds. WMI discovery calls time out after 30 seconds, and their failures are written to the log.
 
+## Tooltip sources
+
+The tooltips use wording from the Microsoft Learn pages below. The remaining text describes how this tool uses or displays that information. **None** means Microsoft Learn has no wording for that item; the tooltip describes this tool's own behavior.
+
+| Tooltip | Microsoft Learn source |
+|---|---|
+| Discover | [Asset intelligence views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/asset-intelligence-views-configuration-manager) |
+| Cancel | None |
+| One collection per app, all versions | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| One collection per version | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| Comparison for per-version collections; GridPreview: Comparison | None |
+| All Systems | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| Inventory\.NET Runtimes | [Use the Configuration Manager console](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/manage/admin-console)<br>[Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
+| 7 | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| Dry run (do not create or change anything) | None |
+| Preview | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| Create collections | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| Refresh rules | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| Export checked rows to removal JSON | None |
+| 17:00 | [Deploy applications](https://learn.microsoft.com/en-us/intune/configmgr/apps/deploy-use/deploy-applications) |
+| Deploy as Required install | [Deploy applications](https://learn.microsoft.com/en-us/intune/configmgr/apps/deploy-use/deploy-applications) |
+| Select filtered; Header select-all check box | None |
+| Select none | None |
+| GridApps: Select | None |
+| GridApps: ARP display name | [Asset intelligence views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/asset-intelligence-views-configuration-manager) |
+| GridApps: App | [Asset intelligence views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/asset-intelligence-views-configuration-manager) |
+| GridApps: Version | [Asset intelligence views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/asset-intelligence-views-configuration-manager) |
+| GridApps: Bitness | [Hardware inventory views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/hardware-inventory-views-configuration-manager) |
+| GridApps: Devices | [Asset intelligence views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/asset-intelligence-views-configuration-manager) |
+| GridPreview: Collection | [SMS_Collection server WMI class](https://learn.microsoft.com/en-us/intune/configmgr/develop/reference/core/clients/collections/sms_collection-server-wmi-class) |
+| GridPreview: Status | None |
+| GridPreview: Versions in rule | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+
 ## Not verified
 
 This proof of concept has not been run on Windows, on Windows PowerShell 5.1, or against a ConfigMgr site. The non-UI logic was tested with mocks on Linux.

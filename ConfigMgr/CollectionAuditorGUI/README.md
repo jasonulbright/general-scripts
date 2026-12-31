@@ -64,15 +64,16 @@ Folder paths are displayed relative to the root (without a `DeviceCollection\` o
 
 ## Audit flags and incremental collection guidance
 
-Each collection is evaluated for:
+Each collection is evaluated for the flags below. Hover over a Flags cell in the grid to see the definition of each flag on that collection.
 
-- **Empty** -- `MemberCount -eq 0`
-- **Incremental enabled** -- `RefreshType` is `4` (Incremental) or `6` (Incremental + Periodic)
+- **Built-in** -- `IsBuiltIn` is set, or the collection ID starts with `SMS`
+- **Empty collection** -- `MemberCount -eq 0` ([Management insights](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/manage/management-insights): "Empty Collections: Lists collections in your environment that have no members.")
+- **Incremental updates** -- `RefreshType` is `4` (incremental updates) or `6` (incremental updates and scheduled updates)
 - **No deployments** -- 0 rows in `v_DeploymentSummary`
-- **Not referenced by collections** -- no other collection uses it as its limiting collection or references it in an include/exclude membership rule
-- **Not referenced by any admin** -- 0 admin users scoped to it
-- **Looks orphaned** -- not built-in (neither `IsBuiltIn` nor an `SMS` collection ID), empty, no deployments, and not referenced by another collection
-- **Maintenance window** -- one or more maintenance windows are defined on the collection
+- **Not used as limiting collection or by include/exclude membership rules** -- no other collection uses it as its limiting collection or references it in an include/exclude membership rule
+- **Not assigned to administrative users** -- the administrative user assignments read by this tool do not include this collection
+- **Cleanup candidate** -- this tool's own rule, not a Microsoft term (previously labeled `Orphaned`). The collection is not built-in, has 0 members, has 0 deployments, and is not used as a limiting collection or in an include/exclude membership rule by another collection, and all required values are known. Administrative user assignments are not considered. If deployments or include/exclude membership rules could not be read, or another collection has an unknown limiting collection, affected flags show **Unknown**.
+- **Maintenance windows** -- one or more maintenance windows are defined on the collection
 
 The banner above the grid shows the total number of incrementally updated collections against Microsoft's recommendation of **200** maximum ([Collections best practices](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/best-practices-for-collections)) and highlights the banner if the site exceeds 200.
 
@@ -82,7 +83,7 @@ This tool **never writes to the SQL database**. Per Microsoft's [support policy 
 
 All changes run in the background worker against the `"$($SiteCode):\"` drive using only Configuration Manager cmdlets verified on Microsoft Learn:
 
-1. **Strip admin scope assignments** (checked by default): calls `Remove-CMCollectionFromAdministrativeUser -CollectionId <ID> -UserName <LogonName> -Force` (or `-UserId <AdminID>` when no logon name is present) for each unique admin scoped to a collection being deleted.
+1. **Remove collection from administrative users** (checked by default): calls `Remove-CMCollectionFromAdministrativeUser -CollectionId <ID> -UserName <LogonName> -Force` (or `-UserId <AdminID>` when no logon name is present) for each unique admin scoped to a collection being deleted.
 2. **Delete collections**: calls `Remove-CMCollection -Id <ID> -Force` one collection at a time, per Microsoft Learn guidance ([How to Delete a Collection](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/clients/collections/how-to-delete-a-collection)). Deleting a collection in ConfigMgr also removes deployments targeted to that collection; those deployments are listed in the Delete Plan, the confirmation dialog, and the log.
 
 ### Safety rules and deletion order
@@ -90,7 +91,7 @@ All changes run in the background worker against the `"$($SiteCode):\"` drive us
 - **Dry run is on by default.** Uncheck **Dry run (no changes made)** only after reviewing the **Delete Plan / Results** tab.
 - **Built-in collections are always refused.** `v_Collections.IsBuiltIn` is the primary check; IDs starting with `SMS` remain protected as well.
 - **Maintenance windows produce a warning, not a blocker.** The delete plan, confirmation dialog, log, and plan CSV show maintenance windows defined on the collection.
-- **Missing include/exclude membership rule data blocks deletion.** If neither membership rule source can be read, the plan blocks deletion. If admin scope assignments cannot be read, deletion is blocked while **Strip admin scope assignments** is checked.
+- **Missing include/exclude membership rule data blocks deletion.** If neither membership rule source can be read, the plan blocks deletion. If admin scope assignments cannot be read, deletion is blocked while **Remove collection from administrative users** is checked.
 - **Collections referenced by other collections outside the plan are blocked.** This applies when another collection uses the selected collection as its limiting collection or references it in an include/exclude membership rule. Check **Also delete collections that use these as limiting collection or reference them in include/exclude membership rules** to add those non-built-in collections transitively; they are labeled `Auto-added referencing collection`.
 - **Deletion order and retry rounds**: deletable collections are ordered topologically so a collection is deleted before the collections it references through its limiting collection or include/exclude membership rules. Any collection that fails is retried in up to 3 rounds, stopping early if a round makes no progress.
 - **Confirmation dialog**: before running, a confirmation dialog summarizes the exact counts of collections to delete, auto-added referencing collections, blocked/skipped items, admin scope assignments to strip, targeted deployments, and maintenance windows that will be removed.
@@ -99,6 +100,79 @@ All changes run in the background worker against the `"$($SiteCode):\"` drive us
 
 - **Export Audit CSV** writes the currently filtered audit grid to UTF-8 CSV.
 - **Export Plan / Results CSV** writes the current delete plan or execution results to UTF-8 CSV.
+
+## Tooltip sources
+
+The tooltips use wording from the Microsoft Learn pages below. The remaining text describes how this tool uses or displays that information. **None** means Microsoft Learn has no wording for that item; the tooltip describes this tool's own behavior.
+
+| Tooltip | Microsoft Learn source |
+|---|---|
+| Load Audit | [Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager) |
+| Cancel | None |
+| Collection type filter; GridAudit: Collection Type | [SMS_Collection server WMI class](https://learn.microsoft.com/en-us/intune/configmgr/develop/reference/core/clients/collections/sms_collection-server-wmi-class)<br>[How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| Hide built-in collections; Flag: Built-in | [Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)<br>[Introduction to collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/introduction-to-collections)<br>[Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
+| Empty collections (0 members); Flag: Empty collection | [Management insights](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/manage/management-insights) |
+| Incremental updates; Flag: Incremental updates | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| No deployments; Flag: No deployments | [Application management views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/application-management-views-configuration-manager) |
+| ; Flag: Not used as limiting collection or by include/exclude membership rules | [Collection evaluation](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/collection-evaluation) |
+| ; Flag: Not assigned to administrative users | [Configure role-based administration](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/deploy/configure/configure-role-based-administration) |
+| Cleanup candidate; Flag: Cleanup candidate | None |
+| Clear Filters | None |
+| Select Filtered | None |
+| Select None | None |
+|  | [Remove-CMCollectionFromAdministrativeUser](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmcollectionfromadministrativeuser)<br>[Configure role-based administration](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/deploy/configure/configure-role-based-administration) |
+|  | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections)<br>[Collection evaluation](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/collection-evaluation) |
+| Dry run (no changes made) | None |
+| Preview Delete Plan | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
+| Delete Checked | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections)<br>[Remove-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmcollection) |
+| Export Audit CSV | None |
+| Export Plan / Results CSV | None |
+| Incremental updates banner | [Best practices for collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/best-practices-for-collections) |
+| GridAudit: Select | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
+| Header select-all check box | None |
+| GridAudit: Name; GridPlan: Name | [SMS_Collection server WMI class](https://learn.microsoft.com/en-us/intune/configmgr/develop/reference/core/clients/collections/sms_collection-server-wmi-class) |
+| GridAudit: Collection ID; GridDetailDependents: Collection ID; GridPlan: Collection ID | [SMS_Collection server WMI class](https://learn.microsoft.com/en-us/intune/configmgr/develop/reference/core/clients/collections/sms_collection-server-wmi-class) |
+| GridAudit: Folder | [Use the Configuration Manager console](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/manage/admin-console) |
+| GridAudit: Member Count | [SMS_Collection server WMI class](https://learn.microsoft.com/en-us/intune/configmgr/develop/reference/core/clients/collections/sms_collection-server-wmi-class) |
+| GridAudit: Refresh Type | [Set-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/set-cmcollection)<br>[How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| GridAudit: Last Re-evaluated | [Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager) |
+| GridAudit: Last Changed | [Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager) |
+| GridAudit: Limiting collection | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| GridAudit: Deployments | [Application management views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/application-management-views-configuration-manager)<br>[Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
+| GridAudit: Assigned Administrative Users | [Configure role-based administration](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/deploy/configure/configure-role-based-administration)<br>[Fundamentals of role-based administration](https://learn.microsoft.com/en-us/intune/configmgr/core/understand/fundamentals-of-role-based-administration) |
+| GridAudit: Referencing Collections; GridDetailDependents: Referencing Collection; GridDetailDependents: Limiting collection / Membership rule | [Collection evaluation](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/collection-evaluation)<br>[How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| GridAudit: Maintenance Windows; Flag: Maintenance windows | [Use maintenance windows](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/use-maintenance-windows)<br>[SMS_Collection server WMI class](https://learn.microsoft.com/en-us/intune/configmgr/develop/reference/core/clients/collections/sms_collection-server-wmi-class) |
+| GridAudit: Flags | None |
+| GridDetailAdmins: Windows Account | [Security views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/security-views-configuration-manager)<br>[Configure role-based administration](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/deploy/configure/configure-role-based-administration) |
+| GridDetailAdmins: AdminID | [Security views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/security-views-configuration-manager) |
+| GridDetailAdmins: Security Role | [Fundamentals of role-based administration](https://learn.microsoft.com/en-us/intune/configmgr/core/understand/fundamentals-of-role-based-administration)<br>[Security views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/security-views-configuration-manager) |
+| GridDetailDeployments: Deployment Name | [Application management views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/application-management-views-configuration-manager) |
+| GridDetailDeployments: Type | [Application management views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/application-management-views-configuration-manager) |
+| GridDetailDeployments: Purpose | [Deploy applications](https://learn.microsoft.com/en-us/intune/configmgr/apps/deploy-use/deploy-applications) |
+| GridDetailDeployments: Deployment Time | [Application management views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/application-management-views-configuration-manager) |
+| GridDetailQueries: Rule Name | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| GridDetailQueries: WQL Query | [Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)<br>[How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
+| GridDetailWindows: Name | [Use maintenance windows](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/use-maintenance-windows) |
+| GridDetailWindows: Description | [Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager) |
+| GridDetailWindows: Start Time | [Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager)<br>[Use maintenance windows](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/use-maintenance-windows) |
+| GridDetailWindows: Duration | [Use maintenance windows](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/use-maintenance-windows) |
+| GridDetailWindows: Enabled | None |
+| GridDetailSettings: Setting; GridDetailSettings: Value | [Collection views](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/understand/sqlviews/collection-views-configuration-manager) |
+| GridPlan: # | [How to Delete a Collection](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/clients/collections/how-to-delete-a-collection) |
+| GridPlan: Source | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
+| GridPlan: Administrative Users to Remove | [Remove-CMCollectionFromAdministrativeUser](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmcollectionfromadministrativeuser)<br>[Configure role-based administration](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/deploy/configure/configure-role-based-administration) |
+| GridPlan: Deployments Removed | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
+| GridPlan: Warnings | [Use maintenance windows](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/use-maintenance-windows)<br>[Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
+| GridPlan: Blockers | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
+| GridPlan: Status | None |
+| Flag: Unknown (Member count) | None |
+| Flag: Unknown (Collection type) | None |
+| Flag: Unknown (Collection ID) | None |
+| Flag: Unknown (Limiting collection) | None |
+| Flag: Unknown (References) | None |
+| Flag: Unknown (Deployments) | None |
+| Flag: Unknown (Administrative users) | None |
+| Flag: Unknown (Cleanup candidate) | None |
 
 ## Connection discovery
 

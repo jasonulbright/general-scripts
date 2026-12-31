@@ -4,6 +4,8 @@
         WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13">
     <Window.Resources>
         <Style TargetType="Button">
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+            <Setter Property="ToolTipService.ShowDuration" Value="60000" />
             <Setter Property="Padding" Value="12,4" />
             <Setter Property="Margin" Value="0,0,8,6" />
             <Setter Property="MinWidth" Value="90" />
@@ -18,6 +20,19 @@
         </Style>
         <Style TargetType="ComboBox">
             <Setter Property="Margin" Value="0,1,0,4" />
+        </Style>
+        <Style TargetType="ToolTip">
+            <Setter Property="MaxWidth" Value="500" />
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap" MaxWidth="480" />
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="ToolTipService.ShowDuration" Value="60000" />
         </Style>
     </Window.Resources>
     <DockPanel Margin="10">
@@ -43,44 +58,44 @@
                         <TextBlock Text="Discovery name filter (SQL LIKE)" />
                         <TextBox x:Name="TxtDiscoverFilter" Text="%" />
                         <StackPanel Orientation="Horizontal">
-                            <Button x:Name="BtnDiscover" Content="Discover" />
-                            <Button x:Name="BtnCancel" Content="Cancel" IsEnabled="False" />
+                            <Button x:Name="BtnDiscover" Content="Discover" ToolTip="Read v_GS_INSTALLED_SOFTWARE, which lists information about the installed software applications on Configuration Manager clients found through Asset Intelligence. This is a read-only SQL query." />
+                            <Button x:Name="BtnCancel" Content="Cancel" IsEnabled="False" ToolTip="Cancel the current background operation." />
                         </StackPanel>
                     </StackPanel>
                 </GroupBox>
 
                 <GroupBox Header="Collections">
                     <StackPanel>
-                        <RadioButton x:Name="RbAllVersions" GroupName="Mode" Content="One collection per app, all versions" IsChecked="True" Margin="0,2" />
-                        <RadioButton x:Name="RbPerVersion" GroupName="Mode" Content="One collection per version" Margin="0,2,0,6" />
+                        <RadioButton x:Name="RbAllVersions" GroupName="Mode" Content="One collection per app, all versions" IsChecked="True" Margin="0,2" ToolTip="Create one device collection per application and bitness, containing all discovered versions. Query rule: Dynamically update the membership of a collection based on a query that Configuration Manager runs on a schedule." />
+                        <RadioButton x:Name="RbPerVersion" GroupName="Mode" Content="One collection per version" Margin="0,2,0,6" ToolTip="Create a separate device collection for each checked version, using the selected version comparison." />
                         <TextBlock Text="Comparison for per-version collections" />
-                        <ComboBox x:Name="CmbComparison" SelectedIndex="0">
+                        <ComboBox x:Name="CmbComparison" SelectedIndex="0" ToolTip="How this tool matches discovered versions: EQ is the checked version, LT is earlier versions, and GT is later versions.">
                             <ComboBoxItem Content="EQ" />
                             <ComboBoxItem Content="LT" />
                             <ComboBoxItem Content="GT" />
                         </ComboBox>
                         <TextBlock Text="Limiting collection" />
-                        <TextBox x:Name="TxtLimiting" Text="All Systems" />
+                        <TextBox x:Name="TxtLimiting" Text="All Systems" ToolTip="In the Limiting collection section, select Browse, and then select a limiting collection. The collection you're creating will contain only members from the limiting collection. Enter the exact name of the device collection." />
                         <TextBlock Text="Target folder (under DeviceCollection\)" />
                         <DockPanel Margin="0,1,0,4">
                             <Border DockPanel.Dock="Left" Background="#F0F0F0" BorderBrush="#ABADB3" BorderThickness="1,1,0,1" Padding="5,2">
                                 <TextBlock x:Name="LblFolderRoot" Text="DeviceCollection\" VerticalAlignment="Center" Foreground="#444444" />
                             </Border>
-                            <TextBox x:Name="TxtFolder" Text="Inventory\.NET Runtimes" Margin="0" />
+                            <TextBox x:Name="TxtFolder" Text="Inventory\.NET Runtimes" Margin="0" ToolTip="Enter a folder under DeviceCollection. In the console, nodes are sometimes organized into folders. This tool places each new collection in the specified folder." />
                         </DockPanel>
                         <TextBlock Text="Refresh every (days)" />
-                        <TextBox x:Name="TxtRefreshDays" Text="7" />
-                        <CheckBox x:Name="ChkDryRun" Content="Dry run (do not create or change anything)" IsChecked="True" Margin="0,4,0,6" />
+                        <TextBox x:Name="TxtRefreshDays" Text="7" ToolTip="Schedule a full update on this collection: Schedule a regular full evaluation of the collection membership. Enter the number of days between full evaluations." />
+                        <CheckBox x:Name="ChkDryRun" Content="Dry run (do not create or change anything)" IsChecked="True" Margin="0,4,0,6" ToolTip="Dry run is this tool's option. It reports what it would create, refresh, or deploy, and changes nothing." />
                         <WrapPanel>
-                            <Button x:Name="BtnPreview" Content="Preview" />
-                            <Button x:Name="BtnCreate" Content="Create collections" />
-                            <Button x:Name="BtnRefreshRules" Content="Refresh rules" />
+                            <Button x:Name="BtnPreview" Content="Preview" ToolTip="Show the device collections and query rules that would be created for the checked applications. It makes no changes." />
+                            <Button x:Name="BtnCreate" Content="Create collections" ToolTip="Create device collections for the checked applications. Collections are groupings of users or devices. Existing collections with the same name are skipped. If Dry run is checked, no changes are made." />
+                            <Button x:Name="BtnRefreshRules" Content="Refresh rules" ToolTip="Rebuild the query rules of existing collections from the current discovery, removing their existing query rules and adding the new rule. Query rule: Dynamically update the membership of a collection based on a query that Configuration Manager runs on a schedule." />
                         </WrapPanel>
                     </StackPanel>
                 </GroupBox>
 
                 <GroupBox Header="Export">
-                    <Button x:Name="BtnExport" Content="Export checked rows to removal JSON" HorizontalAlignment="Left" />
+                    <Button x:Name="BtnExport" Content="Export checked rows to removal JSON" HorizontalAlignment="Left" ToolTip="Export checked rows to a removal JSON file for Step 4 of DotNetCleanup." />
                 </GroupBox>
 
                 <GroupBox Header="Deployment helper">
@@ -89,10 +104,10 @@
                         <TextBox x:Name="TxtAppPattern" />
                         <TextBlock Text="Deadline" />
                         <DockPanel Margin="0,1,0,4">
-                            <TextBox x:Name="TxtDeadlineTime" DockPanel.Dock="Right" Width="70" Text="17:00" Margin="6,1,0,4" />
+                            <TextBox x:Name="TxtDeadlineTime" DockPanel.Dock="Right" Width="70" Text="17:00" Margin="6,1,0,4" ToolTip="Required: The client automatically installs the app according to the schedule that you set. Enter the deployment deadline time in local time (HH:mm)." />
                             <DatePicker x:Name="DpDeadline" />
                         </DockPanel>
-                        <Button x:Name="BtnDeploy" Content="Deploy as Required install" HorizontalAlignment="Left" IsEnabled="False" />
+                        <Button x:Name="BtnDeploy" Content="Deploy as Required install" HorizontalAlignment="Left" IsEnabled="False" ToolTip="Deploy the matching application to the selected collection. Required: The client automatically installs the app according to the schedule that you set." />
                     </StackPanel>
                 </GroupBox>
             </StackPanel>
@@ -109,8 +124,8 @@
             </Grid.RowDefinitions>
 
             <DockPanel Grid.Row="0" Margin="0,0,0,6">
-                <Button x:Name="BtnSelectAll" Content="Select filtered" DockPanel.Dock="Right" />
-                <Button x:Name="BtnSelectNone" Content="Select none" DockPanel.Dock="Right" />
+                <Button x:Name="BtnSelectAll" Content="Select filtered" DockPanel.Dock="Right" ToolTip="Check all visible application rows." />
+                <Button x:Name="BtnSelectNone" Content="Select none" DockPanel.Dock="Right" ToolTip="Clear the check box of all visible application rows." />
                 <TextBlock Text="Name" VerticalAlignment="Center" Margin="0,0,6,0" />
                 <TextBox x:Name="TxtNameFilter" Width="220" Margin="0,0,12,0" />
                 <TextBlock Text="Version" VerticalAlignment="Center" Margin="0,0,6,0" />
@@ -121,15 +136,56 @@
                       SelectionMode="Extended" HeadersVisibility="Column" GridLinesVisibility="Horizontal">
                 <DataGrid.Columns>
                     <DataGridCheckBoxColumn Binding="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="38" CanUserSort="False">
+                        <DataGridCheckBoxColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="Check applications to create, refresh, or export." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridCheckBoxColumn.HeaderStyle>
                         <DataGridCheckBoxColumn.Header>
-                            <CheckBox x:Name="ChkSelectAllHeader" IsThreeState="False" ToolTip="Select / deselect all visible rows" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <CheckBox x:Name="ChkSelectAllHeader" IsThreeState="False" ToolTip="Check all visible application rows." HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </DataGridCheckBoxColumn.Header>
                     </DataGridCheckBoxColumn>
-                    <DataGridTextColumn Header="ARP display name" Binding="{Binding ArpDisplayName}" Width="*" IsReadOnly="True" />
-                    <DataGridTextColumn Header="App" Binding="{Binding AppName}" Width="220" IsReadOnly="True" />
-                    <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="90" IsReadOnly="True" />
-                    <DataGridTextColumn Header="Bitness" Binding="{Binding Bitness}" Width="70" IsReadOnly="True" />
-                    <DataGridTextColumn Header="Devices" Binding="{Binding DeviceCount}" Width="70" IsReadOnly="True" />
+                    <DataGridTextColumn Header="ARP display name" Binding="{Binding ArpDisplayName}" Width="*" IsReadOnly="True">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="v_GS_INSTALLED_SOFTWARE lists information about the installed software applications on Configuration Manager clients found through Asset Intelligence." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="App" Binding="{Binding AppName}" Width="220" IsReadOnly="True">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="The application name derived by this tool from the ARP display name, with the version and bitness removed." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="90" IsReadOnly="True">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="The version shown in the ARP display name, or the product version recorded for the installed software application." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Bitness" Binding="{Binding Bitness}" Width="70" IsReadOnly="True">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="Whether the installed software is x86 or 64-bit. This tool keeps x86 and x64 software in separate collections." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Devices" Binding="{Binding DeviceCount}" Width="70" IsReadOnly="True">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="The number of distinct devices on which this installed software was found. v_GS_INSTALLED_SOFTWARE lists information about the installed software applications on Configuration Manager clients found through Asset Intelligence." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
                 </DataGrid.Columns>
             </DataGrid>
 
@@ -137,10 +193,38 @@
             <DataGrid x:Name="GridPreview" Grid.Row="3" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True"
                       SelectionMode="Single" HeadersVisibility="Column">
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="Collection" Binding="{Binding Name}" Width="320" />
-                    <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="140" />
-                    <DataGridTextColumn Header="Comparison" Binding="{Binding Comparison}" Width="90" />
-                    <DataGridTextColumn Header="Versions in rule" Binding="{Binding VersionList}" Width="*" />
+                    <DataGridTextColumn Header="Collection" Binding="{Binding Name}" Width="320">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="The name of the collection. This value represents the collection in the Configuration Manager console and should be unique." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="140">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="Whether this collection is planned, already exists, was created, was refreshed, or has a problem." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Comparison" Binding="{Binding Comparison}" Width="90">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="How this tool matches discovered versions: EQ is the checked version, LT is earlier versions, and GT is later versions." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Versions in rule" Binding="{Binding VersionList}" Width="*">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="The discovered versions included in the query rule. Query rule: Dynamically update the membership of a collection based on a query that Configuration Manager runs on a schedule." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
                 </DataGrid.Columns>
             </DataGrid>
             <TextBox x:Name="TxtWql" Grid.Row="3" Visibility="Collapsed" />

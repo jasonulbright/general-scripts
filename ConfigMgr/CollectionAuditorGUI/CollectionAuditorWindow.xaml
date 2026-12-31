@@ -4,6 +4,8 @@
         WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13">
     <Window.Resources>
         <Style TargetType="Button">
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+            <Setter Property="ToolTipService.ShowDuration" Value="60000" />
             <Setter Property="Padding" Value="10,4" />
             <Setter Property="Margin" Value="0,0,6,6" />
             <Setter Property="MinWidth" Value="84" />
@@ -20,7 +22,18 @@
             <Setter Property="Margin" Value="0,1,0,4" />
         </Style>
         <Style TargetType="CheckBox">
+            <Setter Property="ToolTipService.ShowDuration" Value="60000" />
             <Setter Property="Margin" Value="0,2" />
+        </Style>
+        <Style TargetType="ToolTip">
+            <Setter Property="MaxWidth" Value="500" />
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap" MaxWidth="480" />
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Window.Resources>
     <DockPanel Margin="10">
@@ -44,8 +57,8 @@
                         <TextBlock Text="Provider for the CM drive (empty to discover)" />
                         <TextBox x:Name="TxtProvider" Text="" />
                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                            <Button x:Name="BtnLoadAudit" Content="Load Audit" />
-                            <Button x:Name="BtnCancel" Content="Cancel" IsEnabled="False" />
+                            <Button x:Name="BtnLoadAudit" Content="Load Audit" ToolTip="Load collections from the site database by using read-only SQL and update the audit grid." />
+                            <Button x:Name="BtnCancel" Content="Cancel" IsEnabled="False" ToolTip="Cancel the current background operation." />
                         </StackPanel>
                     </StackPanel>
                 </GroupBox>
@@ -55,46 +68,50 @@
                         <TextBlock Text="Name, ID or folder contains" />
                         <TextBox x:Name="TxtNameFilter" />
                         <TextBlock Text="Collection type" />
-                        <ComboBox x:Name="CmbTypeFilter" SelectedIndex="0">
+                        <ComboBox x:Name="CmbTypeFilter" SelectedIndex="0" ToolTip="The type of the collection: User or Device. A collection can contain users or devices, but not both. Shows Unknown if the collection type could not be read.">
                             <ComboBoxItem Content="All" />
                             <ComboBoxItem Content="Device" />
                             <ComboBoxItem Content="User" />
                         </ComboBox>
-                        <CheckBox x:Name="ChkHideBuiltIn" Content="Hide built-in collections" IsChecked="True" />
-                        <CheckBox x:Name="ChkFilterEmpty" Content="Empty (0 members)" />
-                        <CheckBox x:Name="ChkFilterIncremental" Content="Incremental enabled" />
-                        <CheckBox x:Name="ChkFilterNoDeployments" Content="No deployments" />
-                        <CheckBox x:Name="ChkFilterNoDependents">
-                            <TextBlock Text="Not used as limiting collection or in include/exclude membership rules" TextWrapping="Wrap" />
+                        <CheckBox x:Name="ChkHideBuiltIn" Content="Hide built-in collections" IsChecked="True" ToolTip="Whether the collection is built-in, or was created by an administrator (IsBuiltIn). Microsoft Learn lists the built-in collections that Configuration Manager includes by default, which cannot be modified. You can't delete the collections that are built into Configuration Manager. This tool also protects collection IDs that start with SMS." />
+                        <CheckBox x:Name="ChkFilterEmpty" Content="Empty collections (0 members)" ToolTip="Empty Collections: Lists collections in your environment that have no members." />
+                        <CheckBox x:Name="ChkFilterIncremental" Content="Incremental updates" ToolTip="Use incremental updates for this collection: Select this option to periodically scan for and update only new or changed resources from the previous collection evaluation. This process is independent of a full collection evaluation. By default, incremental updates occur at 5-minute intervals." />
+                        <CheckBox x:Name="ChkFilterNoDeployments" Content="No deployments" ToolTip="No deployments: v_DeploymentSummary, which lists all deployments that are currently active at the site, has no deployment targeted to this collection." />
+                        <CheckBox x:Name="ChkFilterNoDependents" ToolTip="No other collection uses this collection as its limiting collection or refers to it using include or exclude membership rules. Microsoft Learn defines dependent collections as &quot;collections that the current collection limits, or that refer to the current collection using include or exclude rules.&quot;">
+                            <TextBlock Text="Not used as limiting collection or by include/exclude membership rules" TextWrapping="Wrap" />
                         </CheckBox>
-                        <CheckBox x:Name="ChkFilterNoAdmins" Content="Not referenced by any admin" />
-                        <CheckBox x:Name="ChkFilterOrphaned" Content="Looks orphaned" />
+                        <CheckBox x:Name="ChkFilterNoAdmins" ToolTip="You assign collections to an administrative user. You can also assign collections to limit the administrative scope of the user or group. This flag means the administrative user assignments read by this tool do not include this collection." >
+                            <TextBlock Text="Not assigned to administrative users" TextWrapping="Wrap" />
+                        </CheckBox>
+                        <CheckBox x:Name="ChkFilterOrphaned" Content="Cleanup candidate" ToolTip="Cleanup candidate is this tool's own rule, not a Microsoft term. A collection is a cleanup candidate only when: it is not built-in; it has 0 members; it has 0 deployments; no other collection uses it as a limiting collection or in an include membership rule or exclude membership rule; and all of these values are known, along with its collection ID and collection type. If another collection has an unknown limiting collection, or if deployments or membership rules could not be read, the collection is not marked as a cleanup candidate. Administrative users assigned to the collection are not considered." />
                         <WrapPanel Margin="0,4,0,0">
-                            <Button x:Name="BtnClearFilters" Content="Clear Filters" />
-                            <Button x:Name="BtnSelectAll" Content="Select Filtered" />
-                            <Button x:Name="BtnSelectNone" Content="Select None" />
+                            <Button x:Name="BtnClearFilters" Content="Clear Filters" ToolTip="Clear the filters and restore the default: hide built-in collections." />
+                            <Button x:Name="BtnSelectAll" Content="Select Filtered" ToolTip="Check all visible collections that are not built-in." />
+                            <Button x:Name="BtnSelectNone" Content="Select None" ToolTip="Clear the check box of every collection, including collections hidden by filters." />
                         </WrapPanel>
                     </StackPanel>
                 </GroupBox>
 
                 <GroupBox Header="Mass Delete">
                     <StackPanel>
-                        <CheckBox x:Name="ChkStripAdmins" Content="Strip admin scope assignments" IsChecked="True" />
-                        <CheckBox x:Name="ChkIncludeExternal" IsChecked="False">
+                        <CheckBox x:Name="ChkStripAdmins" IsChecked="True" ToolTip="Remove-CMCollectionFromAdministrativeUser removes a collection from administrative user. You can modify the administrative scope of an administrative user by adding or removing security roles, security scopes, and collections that are associated with the user. When this option is checked, this tool removes each collection from its administrative users before deleting the collection." >
+                            <TextBlock Text="Remove collection from administrative users" TextWrapping="Wrap" />
+                        </CheckBox>
+                        <CheckBox x:Name="ChkIncludeExternal" IsChecked="False" ToolTip="Starting in version 2203, when you delete a collection, you can review and delete its dependent collections at the same time. Dependent collections are collections that the current collection limits, or that refer to the current collection using include or exclude rules. When checked, this tool adds those collections, and the collections that refer to them, to the delete plan. Built-in collections are never added.">
                             <TextBlock Text="Also delete collections that use these as limiting collection or reference them in include/exclude membership rules" TextWrapping="Wrap" />
                         </CheckBox>
-                        <CheckBox x:Name="ChkDryRun" Content="Dry run (no changes made)" IsChecked="True" />
+                        <CheckBox x:Name="ChkDryRun" Content="Dry run (no changes made)" IsChecked="True" ToolTip="Dry run is this tool's option: it shows what would happen and makes no changes. Uncheck it only after reviewing the delete plan. Deleting in live mode uses the Configuration Manager cmdlets and deletes collections." />
                         <WrapPanel Margin="0,6,0,0">
-                            <Button x:Name="BtnPreviewDelete" Content="Preview Delete Plan" />
-                            <Button x:Name="BtnDeleteChecked" Content="Delete Checked" />
+                            <Button x:Name="BtnPreviewDelete" Content="Preview Delete Plan" ToolTip="Review the list of collections and any software deployments that the site will also remove. This button builds the delete plan for the checked collections and shows blockers, maintenance window warnings, and deletion order. It makes no changes." />
+                            <Button x:Name="BtnDeleteChecked" Content="Delete Checked" ToolTip="Delete: Deletes the selected collection. You can't delete the collections that are built into Configuration Manager. This button builds a new delete plan for the checked collections and asks for confirmation. If Dry run is checked, no changes are made." />
                         </WrapPanel>
                     </StackPanel>
                 </GroupBox>
 
                 <GroupBox Header="Export">
                     <WrapPanel>
-                        <Button x:Name="BtnExportAudit" Content="Export Audit CSV" />
-                        <Button x:Name="BtnExportPlan" Content="Export Plan / Results CSV" />
+                        <Button x:Name="BtnExportAudit" Content="Export Audit CSV" ToolTip="Export the currently filtered audit grid to a CSV file." />
+                        <Button x:Name="BtnExportPlan" Content="Export Plan / Results CSV" ToolTip="Export the current delete plan or deletion results to a CSV file." />
                     </WrapPanel>
                 </GroupBox>
             </StackPanel>
@@ -108,10 +125,10 @@
                 <RowDefinition Height="1.3*" />
             </Grid.RowDefinitions>
 
-            <Border x:Name="BorderIncrementalBanner" Grid.Row="0" Background="#F3F6FA" BorderBrush="#C8D4E3" BorderThickness="1" CornerRadius="3" Padding="8,5" Margin="0,0,0,6">
+            <Border x:Name="BorderIncrementalBanner" Grid.Row="0" Background="#F3F6FA" BorderBrush="#C8D4E3" BorderThickness="1" CornerRadius="3" Padding="8,5" Margin="0,0,0,6" ToolTip="Enabling incremental updates for many collections might cause evaluation delays. It's best to limit the number of incrementally updated collections to 200. The exact number depends on: the total number of collections; the frequency of new resources being added and changed in the hierarchy; the number of clients in a hierarchy; the complexity of collection membership rules in a hierarchy.">
                 <DockPanel>
                     <TextBlock x:Name="TxtAuditSummary" DockPanel.Dock="Left" Text="Load a site database to audit collections." VerticalAlignment="Center" FontWeight="SemiBold" />
-                    <TextBlock x:Name="TxtIncrementalSummary" DockPanel.Dock="Right" Text="Incremental: 0 / 200 recommended max" VerticalAlignment="Center" FontWeight="SemiBold" />
+                    <TextBlock x:Name="TxtIncrementalSummary" DockPanel.Dock="Right" Text="Incremental updates: 0 / 200 recommended max" ToolTip="Enabling incremental updates for many collections might cause evaluation delays. It's best to limit the number of incrementally updated collections to 200. The exact number depends on: the total number of collections; the frequency of new resources being added and changed in the hierarchy; the number of clients in a hierarchy; the complexity of collection membership rules in a hierarchy." VerticalAlignment="Center" FontWeight="SemiBold" />
                 </DockPanel>
             </Border>
 
@@ -121,24 +138,140 @@
                       EnableRowVirtualization="True" EnableColumnVirtualization="True">
                 <DataGrid.Columns>
                     <DataGridCheckBoxColumn Binding="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="40" CanUserSort="False">
+                        <DataGridCheckBoxColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="Check collections for the delete plan." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridCheckBoxColumn.HeaderStyle>
                         <DataGridCheckBoxColumn.Header>
-                            <CheckBox x:Name="ChkSelectAllHeader" IsThreeState="False" ToolTip="Select / deselect all visible non-built-in collections" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <CheckBox x:Name="ChkSelectAllHeader" IsThreeState="False" ToolTip="Select or deselect all visible collections that are not built-in." HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </DataGridCheckBoxColumn.Header>
                     </DataGridCheckBoxColumn>
-                    <DataGridTextColumn Header="Name" Binding="{Binding Name}" IsReadOnly="True" Width="230" />
-                    <DataGridTextColumn Header="ID" Binding="{Binding CollectionID}" IsReadOnly="True" Width="85" />
-                    <DataGridTextColumn Header="Type" Binding="{Binding CollectionType}" IsReadOnly="True" Width="62" />
-                    <DataGridTextColumn Header="Folder" Binding="{Binding FolderPath}" IsReadOnly="True" Width="170" />
-                    <DataGridTextColumn Header="Members" Binding="{Binding MemberCountText}" SortMemberPath="MemberCount" IsReadOnly="True" Width="70" />
-                    <DataGridTextColumn Header="Refresh" Binding="{Binding RefreshTypeText}" IsReadOnly="True" Width="118" />
-                    <DataGridTextColumn Header="Last Refresh" Binding="{Binding LastRefreshTime}" IsReadOnly="True" Width="130" />
-                    <DataGridTextColumn Header="Last Change" Binding="{Binding LastChangeTime}" IsReadOnly="True" Width="130" />
-                    <DataGridTextColumn Header="Limiting Collection" Binding="{Binding LimitingCollection}" IsReadOnly="True" Width="165" />
-                    <DataGridTextColumn Header="Deploys" Binding="{Binding DeploymentCount}" IsReadOnly="True" Width="62" />
-                    <DataGridTextColumn Header="Admins" Binding="{Binding AdminUserCount}" IsReadOnly="True" Width="60" />
-                    <DataGridTextColumn Header="Referencing Collections" Binding="{Binding DependentCount}" IsReadOnly="True" Width="150" />
-                    <DataGridTextColumn Header="Maintenance Windows" Binding="{Binding MaintenanceWindowCount}" IsReadOnly="True" Width="145" />
-                    <DataGridTextColumn Header="Flags" Binding="{Binding FlagsText}" IsReadOnly="True" Width="*" />
+                    <DataGridTextColumn Header="Name" Binding="{Binding Name}" IsReadOnly="True" Width="230">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="The name of the collection. This value represents the collection in the Configuration Manager console and should be unique." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Collection ID" Binding="{Binding CollectionID}" IsReadOnly="True" Width="85">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="The unique autogenerated ID for this collection that contains eight characters. The format of the collection ID is the site code that created the collection followed by a five-digit hexadecimal serial number, for example, JAX0002C. The default Configuration Manager collections use the prefix SMS, for example, SMS00001." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Collection Type" Binding="{Binding CollectionType}" IsReadOnly="True" Width="62">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="The type of the collection: User or Device. A collection can contain users or devices, but not both. Shows Unknown if the collection type could not be read." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Folder" Binding="{Binding FolderPath}" IsReadOnly="True" Width="170">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="In the console, nodes are sometimes organized into folders. This tool shows the folder path without the DeviceCollection or UserCollection root. Folder paths are read from undocumented views; the path is blank if those views could not be read." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Member Count" Binding="{Binding MemberCountText}" SortMemberPath="MemberCount" IsReadOnly="True" Width="70">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="The count of the collection members. Shows Unknown if the member count could not be read." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Refresh Type" Binding="{Binding RefreshTypeText}" IsReadOnly="True" Width="118">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="Specify how the collection membership is updated:&#10;Manual (1): An administrator manually triggers a membership update in the Configuration Manager console or with the Invoke-CMCollectionUpdate cmdlet.&#10;Periodic (2): The site does a full update on a schedule. It doesn't use incremental updates.&#10;Continuous (4): The site periodically evaluates new resources and then adds new members. This type is also known as an incremental update. It doesn't do a full update on a schedule.&#10;Both (6): A combination of both Periodic and Continuous, with both incremental updates and a full update on a schedule.&#10;The None value (0) is functionally the same as Manual." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="ToolTip" Value="{Binding RefreshTypeToolTip}" />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Last Re-evaluated" Binding="{Binding LastRefreshTime}" IsReadOnly="True" Width="130">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="The last time the collection was re-evaluated (LastRefreshRequest), from v_Collections. If that value is unavailable, this tool uses LastRefreshTime when it is available." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Last Changed" Binding="{Binding LastChangeTime}" IsReadOnly="True" Width="130">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="The last time the collection was changed (LastChangeTime)." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Limiting collection" Binding="{Binding LimitingCollection}" IsReadOnly="True" Width="165">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="In the Limiting collection section, select Browse, and then select a limiting collection. The collection you're creating will contain only members from the limiting collection." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Deployments" Binding="{Binding DeploymentCount}" IsReadOnly="True" Width="62">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="v_DeploymentSummary lists all deployments that are currently active at the site. Includes the collection to which the deployment was targeted, the name of the deployment, the deployment time, deployment statistics and more. Deployments: Displays any software that you've deployed to members of the selected collection." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Assigned Administrative Users" Binding="{Binding AdminUserCount}" IsReadOnly="True" Width="60">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="You assign collections to an administrative user. Collections specify the users and devices that an administrative user can view or manage. For example, to deploy an application to a device, the administrative user needs to be in a security role that grants access to a collection that contains the device." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Referencing Collections" Binding="{Binding DependentCount}" IsReadOnly="True" Width="150">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="Dependent collections are collections that the current collection limits, or that refer to the current collection using include or exclude rules.&#10;Include collection rule: Include the members of another collection in a Configuration Manager collection.&#10;Exclude collection rule: Exclude collection rules let you exclude the members of one collection from another Configuration Manager collection." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Maintenance Windows" Binding="{Binding MaintenanceWindowCount}" IsReadOnly="True" Width="145">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="Use maintenance windows to define when Configuration Manager can run impacting tasks on devices. This tool counts only maintenance windows defined directly on this collection." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Flags" Binding="{Binding FlagsText}" IsReadOnly="True" Width="*">
+                        <DataGridTextColumn.HeaderStyle>
+                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                <Setter Property="ToolTip" Value="Audit flags for this collection. Hover over a Flags cell to read the definition of each flag on that collection.&#10;Cleanup candidate: it is not built-in; it has 0 members; it has 0 deployments; no other collection uses it as a limiting collection or in an include membership rule or exclude membership rule; and all of these values are known, along with its collection ID and collection type. If another collection has an unknown limiting collection, or if deployments or membership rules could not be read, the collection is not marked as a cleanup candidate. Administrative users assigned to the collection are not considered." />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.HeaderStyle>
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="ToolTip" Value="{Binding FlagsToolTip}" />
+                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
                 </DataGrid.Columns>
             </DataGrid>
 
@@ -156,12 +289,33 @@
                             <RowDefinition Height="1*" />
                         </Grid.RowDefinitions>
 
-                        <GroupBox Grid.Row="0" Grid.Column="0" Header="Admin Users Scoped to Collection" Margin="0,0,4,4">
+                        <GroupBox Grid.Row="0" Grid.Column="0" Header="Administrative Users Assigned to Collection" Margin="0,0,4,4">
                             <DataGrid x:Name="GridDetailAdmins" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" GridLinesVisibility="Horizontal">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Logon Name" Binding="{Binding LogonName}" Width="*" />
-                                    <DataGridTextColumn Header="Admin ID" Binding="{Binding AdminID}" Width="75" />
-                                    <DataGridTextColumn Header="Role" Binding="{Binding RoleName}" Width="140" />
+                                    <DataGridTextColumn Header="Windows Account" Binding="{Binding LogonName}" Width="*">
+                                        <DataGridTextColumn.HeaderStyle>
+                                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                <Setter Property="ToolTip" Value="v_Admins returns all administrative users (that is, those who appear in the Administrative Users node under Security in the Administration workspace). Each administrative user specifies a Windows account of the user or user group." />
+                                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                            </Style>
+                                        </DataGridTextColumn.HeaderStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="AdminID" Binding="{Binding AdminID}" Width="75">
+                                        <DataGridTextColumn.HeaderStyle>
+                                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                <Setter Property="ToolTip" Value="v_Admins can be joined to the other security views by using the AdminID column." />
+                                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                            </Style>
+                                        </DataGridTextColumn.HeaderStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="Security Role" Binding="{Binding RoleName}" Width="140">
+                                        <DataGridTextColumn.HeaderStyle>
+                                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                <Setter Property="ToolTip" Value="Security roles are assigned to administrative users to give them permission to Configuration Manager objects. v_SecuredScopePermissions lists each user of the Configuration Manager site and the security roles they are associated with." />
+                                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                            </Style>
+                                        </DataGridTextColumn.HeaderStyle>
+                                    </DataGridTextColumn>
                                 </DataGrid.Columns>
                             </DataGrid>
                         </GroupBox>
@@ -169,10 +323,38 @@
                         <GroupBox Grid.Row="0" Grid.Column="1" Header="Deployments Targeted to Collection" Margin="4,0,0,4">
                             <DataGrid x:Name="GridDetailDeployments" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" GridLinesVisibility="Horizontal">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Software / Name" Binding="{Binding SoftwareName}" Width="*" />
-                                    <DataGridTextColumn Header="Type" Binding="{Binding FeatureTypeText}" Width="105" />
-                                    <DataGridTextColumn Header="Intent" Binding="{Binding IntentText}" Width="75" />
-                                    <DataGridTextColumn Header="Deployed" Binding="{Binding DeploymentTime}" Width="125" />
+                                    <DataGridTextColumn Header="Deployment Name" Binding="{Binding SoftwareName}" Width="*">
+                                        <DataGridTextColumn.HeaderStyle>
+                                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                <Setter Property="ToolTip" Value="The name of the deployment. v_DeploymentSummary lists all deployments that are currently active at the site." />
+                                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                            </Style>
+                                        </DataGridTextColumn.HeaderStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="Type" Binding="{Binding FeatureTypeText}" Width="105">
+                                        <DataGridTextColumn.HeaderStyle>
+                                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                <Setter Property="ToolTip" Value="The type of software or other object deployed to the collection, such as an application, package, software update, or task sequence." />
+                                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                            </Style>
+                                        </DataGridTextColumn.HeaderStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="Purpose" Binding="{Binding IntentText}" Width="75">
+                                        <DataGridTextColumn.HeaderStyle>
+                                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                <Setter Property="ToolTip" Value="Purpose: Available: The user sees the application in Software Center. They can install it on demand. Required: The client automatically installs the app according to the schedule that you set." />
+                                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                            </Style>
+                                        </DataGridTextColumn.HeaderStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="Deployment Time" Binding="{Binding DeploymentTime}" Width="125">
+                                        <DataGridTextColumn.HeaderStyle>
+                                            <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                <Setter Property="ToolTip" Value="The deployment time recorded in v_DeploymentSummary, which lists all deployments that are currently active at the site." />
+                                                <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                            </Style>
+                                        </DataGridTextColumn.HeaderStyle>
+                                    </DataGridTextColumn>
                                 </DataGrid.Columns>
                             </DataGrid>
                         </GroupBox>
@@ -185,9 +367,30 @@
                                 <TextBlock x:Name="TxtDetailLimitingCollection" DockPanel.Dock="Top" Margin="4" />
                                 <DataGrid x:Name="GridDetailDependents" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" GridLinesVisibility="Horizontal">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Referencing Collection" Binding="{Binding DependentCollectionName}" Width="*" />
-                                        <DataGridTextColumn Header="ID" Binding="{Binding DependentCollectionID}" Width="85" />
-                                        <DataGridTextColumn Header="Limiting collection / Membership rule" Binding="{Binding RelationshipTypeText}" Width="220" />
+                                        <DataGridTextColumn Header="Referencing Collection" Binding="{Binding DependentCollectionName}" Width="*">
+                                            <DataGridTextColumn.HeaderStyle>
+                                                <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                    <Setter Property="ToolTip" Value="Dependent collections are collections that the current collection limits, or that refer to the current collection using include or exclude rules.&#10;Include collection rule: Include the members of another collection in a Configuration Manager collection.&#10;Exclude collection rule: Exclude collection rules let you exclude the members of one collection from another Configuration Manager collection." />
+                                                    <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                                </Style>
+                                            </DataGridTextColumn.HeaderStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="Collection ID" Binding="{Binding DependentCollectionID}" Width="85">
+                                            <DataGridTextColumn.HeaderStyle>
+                                                <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                    <Setter Property="ToolTip" Value="The unique autogenerated ID for this collection that contains eight characters. The format of the collection ID is the site code that created the collection followed by a five-digit hexadecimal serial number, for example, JAX0002C. The default Configuration Manager collections use the prefix SMS, for example, SMS00001." />
+                                                    <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                                </Style>
+                                            </DataGridTextColumn.HeaderStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="Limiting collection / Membership rule" Binding="{Binding RelationshipTypeText}" Width="220">
+                                            <DataGridTextColumn.HeaderStyle>
+                                                <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                    <Setter Property="ToolTip" Value="Dependent collections are collections that the current collection limits, or that refer to the current collection using include or exclude rules.&#10;Include collection rule: Include the members of another collection in a Configuration Manager collection.&#10;Exclude collection rule: Exclude collection rules let you exclude the members of one collection from another Configuration Manager collection." />
+                                                    <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                                </Style>
+                                            </DataGridTextColumn.HeaderStyle>
+                                        </DataGridTextColumn>
                                     </DataGrid.Columns>
                                 </DataGrid>
                             </DockPanel>
@@ -197,27 +400,90 @@
                             <TabItem Header="Query Rules">
                                 <DataGrid x:Name="GridDetailQueries" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" GridLinesVisibility="Horizontal">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Rule Name" Binding="{Binding RuleName}" Width="140" />
-                                        <DataGridTextColumn Header="WQL Query" Binding="{Binding QueryExpression}" Width="*" />
+                                        <DataGridTextColumn Header="Rule Name" Binding="{Binding RuleName}" Width="140">
+                                            <DataGridTextColumn.HeaderStyle>
+                                                <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                    <Setter Property="ToolTip" Value="Name: Specify a unique name for the query. Query rule: Dynamically update the membership of a collection based on a query that Configuration Manager runs on a schedule." />
+                                                    <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                                </Style>
+                                            </DataGridTextColumn.HeaderStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="WQL Query" Binding="{Binding QueryExpression}" Width="*">
+                                            <DataGridTextColumn.HeaderStyle>
+                                                <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                    <Setter Property="ToolTip" Value="v_CollectionRuleQuery lists the query statement for each query-based collection. Query rule: Dynamically update the membership of a collection based on a query that Configuration Manager runs on a schedule." />
+                                                    <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                                </Style>
+                                            </DataGridTextColumn.HeaderStyle>
+                                        </DataGridTextColumn>
                                     </DataGrid.Columns>
                                 </DataGrid>
                             </TabItem>
                             <TabItem Header="Maintenance Windows">
                                 <DataGrid x:Name="GridDetailWindows" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" GridLinesVisibility="Horizontal">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*" />
-                                        <DataGridTextColumn Header="Description" Binding="{Binding Description}" Width="*" />
-                                        <DataGridTextColumn Header="Start Time" Binding="{Binding StartTime}" Width="135" />
-                                        <DataGridTextColumn Header="Duration" Binding="{Binding Duration}" Width="85" />
-                                        <DataGridTextColumn Header="Enabled" Binding="{Binding Enabled}" Width="70" />
+                                        <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*">
+                                            <DataGridTextColumn.HeaderStyle>
+                                                <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                    <Setter Property="ToolTip" Value="Specify a Name to uniquely identify this maintenance window for the collection." />
+                                                    <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                                </Style>
+                                            </DataGridTextColumn.HeaderStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="Description" Binding="{Binding Description}" Width="*">
+                                            <DataGridTextColumn.HeaderStyle>
+                                                <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                    <Setter Property="ToolTip" Value="v_ServiceWindow lists all collections that have a configured maintenance window and information about the maintenance window, such as the maintenance window name, description, start time, and duration." />
+                                                    <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                                </Style>
+                                            </DataGridTextColumn.HeaderStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="Start Time" Binding="{Binding StartTime}" Width="135">
+                                            <DataGridTextColumn.HeaderStyle>
+                                                <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                    <Setter Property="ToolTip" Value="The start time of the maintenance window. Start and End: The start and end times of the maintenance window." />
+                                                    <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                                </Style>
+                                            </DataGridTextColumn.HeaderStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="Duration" Binding="{Binding Duration}" Width="85">
+                                            <DataGridTextColumn.HeaderStyle>
+                                                <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                    <Setter Property="ToolTip" Value="Start and End: The start and end times of the maintenance window. It calculates the Duration for the window. The minimum duration is five minutes, and the maximum is 24 hours." />
+                                                    <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                                </Style>
+                                            </DataGridTextColumn.HeaderStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="Enabled" Binding="{Binding Enabled}" Width="70">
+                                            <DataGridTextColumn.HeaderStyle>
+                                                <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                    <Setter Property="ToolTip" Value="Whether this maintenance window is enabled (IsEnabled), when the view provides that value." />
+                                                    <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                                </Style>
+                                            </DataGridTextColumn.HeaderStyle>
+                                        </DataGridTextColumn>
                                     </DataGrid.Columns>
                                 </DataGrid>
                             </TabItem>
                             <TabItem Header="Collection Settings">
                                 <DataGrid x:Name="GridDetailSettings" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" GridLinesVisibility="Horizontal">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Setting" Binding="{Binding Name}" Width="*" />
-                                        <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="*" />
+                                        <DataGridTextColumn Header="Setting" Binding="{Binding Name}" Width="*">
+                                            <DataGridTextColumn.HeaderStyle>
+                                                <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                    <Setter Property="ToolTip" Value="v_CollectionSettings lists the configured settings for each collection, such as restart countdown, polling interval, collection variable precedence, source site, last modification time, and more. This list also shows the collection's last refresh, last change, and built-in status." />
+                                                    <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                                </Style>
+                                            </DataGridTextColumn.HeaderStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="*">
+                                            <DataGridTextColumn.HeaderStyle>
+                                                <Style TargetType="{x:Type DataGridColumnHeader}">
+                                                    <Setter Property="ToolTip" Value="v_CollectionSettings lists the configured settings for each collection, such as restart countdown, polling interval, collection variable precedence, source site, last modification time, and more. This list also shows the collection's last refresh, last change, and built-in status." />
+                                                    <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                                </Style>
+                                            </DataGridTextColumn.HeaderStyle>
+                                        </DataGridTextColumn>
                                     </DataGrid.Columns>
                                 </DataGrid>
                             </TabItem>
@@ -228,15 +494,78 @@
                 <TabItem Header="Delete Plan / Results">
                     <DataGrid x:Name="GridPlan" Margin="4" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" GridLinesVisibility="Horizontal">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="#" Binding="{Binding Order}" Width="38" />
-                            <DataGridTextColumn Header="ID" Binding="{Binding CollectionID}" Width="85" />
-                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="210" />
-                            <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="135" />
-                            <DataGridTextColumn Header="Admins to Strip" Binding="{Binding AdminSummary}" Width="170" />
-                            <DataGridTextColumn Header="Deployments Removed" Binding="{Binding DeploymentSummary}" Width="170" />
-                            <DataGridTextColumn Header="Warnings" Binding="{Binding Warnings}" Width="320" />
-                            <DataGridTextColumn Header="Blockers" Binding="{Binding BlockersText}" Width="220" />
-                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="*" />
+                            <DataGridTextColumn Header="#" Binding="{Binding Order}" Width="38">
+                                <DataGridTextColumn.HeaderStyle>
+                                    <Style TargetType="{x:Type DataGridColumnHeader}">
+                                        <Setter Property="ToolTip" Value="Deletion order used by this tool. Collections are deleted before the collections they use as a limiting collection or refer to in include or exclude membership rules. Microsoft recommends that if you are deleting several collections, you do so one at a time, to allow database operations time to manage changes associated with the deletions." />
+                                        <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                    </Style>
+                                </DataGridTextColumn.HeaderStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Collection ID" Binding="{Binding CollectionID}" Width="85">
+                                <DataGridTextColumn.HeaderStyle>
+                                    <Style TargetType="{x:Type DataGridColumnHeader}">
+                                        <Setter Property="ToolTip" Value="The unique autogenerated ID for this collection that contains eight characters. The format of the collection ID is the site code that created the collection followed by a five-digit hexadecimal serial number, for example, JAX0002C. The default Configuration Manager collections use the prefix SMS, for example, SMS00001." />
+                                        <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                    </Style>
+                                </DataGridTextColumn.HeaderStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="210">
+                                <DataGridTextColumn.HeaderStyle>
+                                    <Style TargetType="{x:Type DataGridColumnHeader}">
+                                        <Setter Property="ToolTip" Value="The name of the collection. This value represents the collection in the Configuration Manager console and should be unique." />
+                                        <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                    </Style>
+                                </DataGridTextColumn.HeaderStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="135">
+                                <DataGridTextColumn.HeaderStyle>
+                                    <Style TargetType="{x:Type DataGridColumnHeader}">
+                                        <Setter Property="ToolTip" Value="Whether you checked this collection yourself or this tool added it because it refers to another collection in the delete plan." />
+                                        <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                    </Style>
+                                </DataGridTextColumn.HeaderStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Administrative Users to Remove" Binding="{Binding AdminSummary}" Width="170">
+                                <DataGridTextColumn.HeaderStyle>
+                                    <Style TargetType="{x:Type DataGridColumnHeader}">
+                                        <Setter Property="ToolTip" Value="Remove-CMCollectionFromAdministrativeUser removes a collection from administrative user. Lists the administrative users from which this collection will be removed, or that are assigned to it if removal is not selected." />
+                                        <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                    </Style>
+                                </DataGridTextColumn.HeaderStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Deployments Removed" Binding="{Binding DeploymentSummary}" Width="170">
+                                <DataGridTextColumn.HeaderStyle>
+                                    <Style TargetType="{x:Type DataGridColumnHeader}">
+                                        <Setter Property="ToolTip" Value="When you delete a collection, you can review the list of collections and any software deployments that the site will also remove." />
+                                        <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                    </Style>
+                                </DataGridTextColumn.HeaderStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Warnings" Binding="{Binding Warnings}" Width="320">
+                                <DataGridTextColumn.HeaderStyle>
+                                    <Style TargetType="{x:Type DataGridColumnHeader}">
+                                        <Setter Property="ToolTip" Value="Warnings that do not by themselves block deletion, such as maintenance windows defined on the collection or data that could not be read. Use maintenance windows to define when Configuration Manager can run impacting tasks on devices." />
+                                        <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                    </Style>
+                                </DataGridTextColumn.HeaderStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Blockers" Binding="{Binding BlockersText}" Width="220">
+                                <DataGridTextColumn.HeaderStyle>
+                                    <Style TargetType="{x:Type DataGridColumnHeader}">
+                                        <Setter Property="ToolTip" Value="The reasons this tool will not delete the collection. You can't delete the collections that are built into Configuration Manager." />
+                                        <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                    </Style>
+                                </DataGridTextColumn.HeaderStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="*">
+                                <DataGridTextColumn.HeaderStyle>
+                                    <Style TargetType="{x:Type DataGridColumnHeader}">
+                                        <Setter Property="ToolTip" Value="Status of this collection in the delete plan: Ready, Blocked, DryRun, Deleted, or Failed." />
+                                        <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                    </Style>
+                                </DataGridTextColumn.HeaderStyle>
+                            </DataGridTextColumn>
                         </DataGrid.Columns>
                     </DataGrid>
                 </TabItem>

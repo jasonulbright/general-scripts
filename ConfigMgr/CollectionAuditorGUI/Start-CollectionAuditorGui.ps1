@@ -167,10 +167,11 @@ function ConvertTo-CollectionTypeText {
 function ConvertTo-RefreshTypeText {
     param([int]$RefreshType)
     switch ($RefreshType) {
+        0 { return 'None' }
         1 { return 'Manual' }
-        2 { return 'Periodic' }
-        4 { return 'Incremental' }
-        6 { return 'Incremental + Periodic' }
+        2 { return 'Scheduled updates' }
+        4 { return 'Incremental updates' }
+        6 { return 'Incremental updates and scheduled updates' }
         default { return ('Type {0}' -f $RefreshType) }
     }
 }
@@ -1149,6 +1150,47 @@ function Format-AuditorSetting {
     return [string]$Value
 }
 
+function Get-AuditorFlagToolTip {
+    param([AllowEmptyCollection()][string[]]$Flags)
+    $map = @{
+        'Built-in' = 'Whether the collection is built-in, or was created by an administrator (IsBuiltIn). Microsoft Learn lists the built-in collections that Configuration Manager includes by default, which cannot be modified. You can''t delete the collections that are built into Configuration Manager. This tool also protects collection IDs that start with SMS.'
+        'Cleanup candidate' = 'Cleanup candidate is this tool''s own rule, not a Microsoft term. A collection is a cleanup candidate only when: it is not built-in; it has 0 members; it has 0 deployments; no other collection uses it as a limiting collection or in an include membership rule or exclude membership rule; and all of these values are known, along with its collection ID and collection type. If another collection has an unknown limiting collection, or if deployments or membership rules could not be read, the collection is not marked as a cleanup candidate. Administrative users assigned to the collection are not considered.'
+        'Empty collection' = 'Empty Collections: Lists collections in your environment that have no members.'
+        'Incremental updates' = 'Use incremental updates for this collection: Select this option to periodically scan for and update only new or changed resources from the previous collection evaluation. This process is independent of a full collection evaluation. By default, incremental updates occur at 5-minute intervals.'
+        'No deployments' = 'No deployments: v_DeploymentSummary, which lists all deployments that are currently active at the site, has no deployment targeted to this collection.'
+        'Not used as limiting collection or by include/exclude membership rules' = 'No other collection uses this collection as its limiting collection or refers to it using include or exclude membership rules. Microsoft Learn defines dependent collections as "collections that the current collection limits, or that refer to the current collection using include or exclude rules."'
+        'Not assigned to administrative users' = 'You assign collections to an administrative user. You can also assign collections to limit the administrative scope of the user or group. This flag means the administrative user assignments read by this tool do not include this collection.'
+        'Maintenance windows' = 'Use maintenance windows to define when Configuration Manager can run impacting tasks on devices. This tool counts only maintenance windows defined directly on this collection.'
+        'Unknown (Member count)' = 'The member count could not be read. The delete plan blocks this collection.'
+        'Unknown (Collection type)' = 'The collection type could not be read. The delete plan blocks this collection.'
+        'Unknown (Collection ID)' = 'The collection identifiers in the two collection views conflict, or no string collection ID was found. The delete plan blocks this collection.'
+        'Unknown (Limiting collection)' = 'The limiting collection data could not be read or resolved. The delete plan blocks this collection.'
+        'Unknown (References)' = 'This tool cannot determine whether another collection uses this collection as its limiting collection or refers to it in an include or exclude membership rule, because some limiting collection data or membership rules could not be read.'
+        'Unknown (Deployments)' = 'Deployments could not be read, so this tool cannot determine whether this collection has deployments.'
+        'Unknown (Administrative users)' = 'The assignments of collections to administrative users could not be read.'
+        'Unknown (Cleanup candidate)' = 'This tool cannot determine whether this collection is a cleanup candidate because a required value is unknown. Cleanup candidate is this tool''s own rule, not a Microsoft term.'
+    }
+    $result = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($flag in $Flags) {
+        if ($map.ContainsKey($flag)) { $result.Add($flag + ': ' + $map[$flag]) }
+    }
+    if ($result.Count -eq 0) { return 'No audit flags for this collection.' }
+    return ($result -join ([Environment]::NewLine + [Environment]::NewLine))
+}
+
+function Get-AuditorRefreshToolTip {
+    param([int]$RefreshType)
+    switch ($RefreshType) {
+        0 { return ('None: The None value (0) is functionally the same as Manual.') }
+        1 { return ('Manual: An administrator manually triggers a membership update in the Configuration Manager console or with the Invoke-CMCollectionUpdate cmdlet.') }
+        2 { return ('Schedule a full update on this collection: Schedule a regular full evaluation of the collection membership. Periodic (2): The site does a full update on a schedule. It doesn''t use incremental updates.') }
+        4 { return ('Use incremental updates for this collection: Select this option to periodically scan for and update only new or changed resources from the previous collection evaluation. This process is independent of a full collection evaluation. By default, incremental updates occur at 5-minute intervals.') }
+        6 { return ('Both: A combination of both Periodic and Continuous, with both incremental updates and a full update on a schedule.' + [Environment]::NewLine + 'Use incremental updates for this collection.' + [Environment]::NewLine + 'Schedule a full update on this collection: Schedule a regular full evaluation of the collection membership.') }
+        default { return ('Unrecognized RefreshType value: {0}.' -f $RefreshType) }
+    }
+}
+
+
 function New-CollectionAuditData {
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Collections,
@@ -1161,7 +1203,9 @@ function New-CollectionAuditData {
         [AllowEmptyCollection()][object[]]$MaintenanceWindows = @(),
         [bool]$MaintenanceWindowsAvailable = $true,
         [hashtable]$SettingsMap = @{},
-        [bool]$SettingsAvailable = $true
+        [bool]$SettingsAvailable = $true,
+        [bool]$DeploymentsAvailable = $true,
+        [bool]$AdminAssignmentsAvailable = $true
     )
     $byId = @{}
     foreach ($c in $Collections) {
@@ -1283,35 +1327,35 @@ function New-CollectionAuditData {
         foreach ($dl in $depList) { [void]$distinctDeps.Add([string]$dl.DependentCollectionID) }
         $depCount = $distinctDeps.Count
 
-        $noDeployments = ($deployCount -eq 0)
-        $noDependents = ($depCount -eq 0)
-        $noAdminRefs = ($adminCount -eq 0)
+        $noDeployments = ($DeploymentsAvailable -and $deployCount -eq 0)
+        $noDependents = ($DependenciesAvailable -and $depCount -eq 0)
+        $noAdminRefs = ($AdminAssignmentsAvailable -and $adminCount -eq 0)
         $looksOrphaned = (-not $isBuiltIn -and $isEmpty -and $noDeployments -and $noDependents -and $unknown.Count -eq 0)
         if ($unknownLimits.Count -gt 0 -and $depCount -eq 0) {
             $looksOrphaned = $false
             $noDependents = $false
         }
+        $cleanupUnknown = ($unknown.Count -gt 0 -or -not $DeploymentsAvailable -or (-not $DependenciesAvailable -and $depCount -eq 0) -or ($unknownLimits.Count -gt 0 -and $depCount -eq 0))
         if ($looksOrphaned) { $orphanedTotal++ }
 
         $flags = New-Object 'System.Collections.Generic.List[string]'
         if ($isBuiltIn) { $flags.Add('Built-in') }
-        if ($looksOrphaned) { $flags.Add('Orphaned') }
-        if ($isEmpty) { $flags.Add('Empty') }
-        if ($isIncremental) { $flags.Add('Incremental') }
-        if ($noDeployments) { $flags.Add('NoDeploys') }
-        if ($noDependents) { $flags.Add('NotReferenced') }
-        if ($noAdminRefs) { $flags.Add('NoAdmins') }
-        if ($unknown -contains 'MemberCount') {
-            $flags.Add('Unknown (Empty)')
-            $flags.Add('Unknown (Orphaned)')
-        }
-        if ($unknown -contains 'CollectionType') { $flags.Add('Unknown (Type)') }
-        if ($unknown -contains 'CollectionID') { $flags.Add('Unknown (CollectionID)') }
+        if ($looksOrphaned) { $flags.Add('Cleanup candidate') }
+        if ($isEmpty) { $flags.Add('Empty collection') }
+        if ($isIncremental) { $flags.Add('Incremental updates') }
+        if ($noDeployments) { $flags.Add('No deployments') }
+        if ($noDependents) { $flags.Add('Not used as limiting collection or by include/exclude membership rules') }
+        if ($noAdminRefs) { $flags.Add('Not assigned to administrative users') }
+        if ($unknown -contains 'MemberCount') { $flags.Add('Unknown (Member count)') }
+        if ($unknown -contains 'CollectionType') { $flags.Add('Unknown (Collection type)') }
+        if ($unknown -contains 'CollectionID') { $flags.Add('Unknown (Collection ID)') }
         if ($unknown -contains 'LimitToCollectionID') { $flags.Add('Unknown (Limiting collection)') }
-        if ($unknownLimits.Count -gt 0 -and $depCount -eq 0) {
+        if ((-not $DependenciesAvailable -or $unknownLimits.Count -gt 0) -and $depCount -eq 0) {
             $flags.Add('Unknown (References)')
-            if ($unknown -notcontains 'MemberCount') { $flags.Add('Unknown (Orphaned)') }
         }
+        if (-not $DeploymentsAvailable) { $flags.Add('Unknown (Deployments)') }
+        if (-not $AdminAssignmentsAvailable) { $flags.Add('Unknown (Administrative users)') }
+        if ($cleanupUnknown -and -not $isBuiltIn) { $flags.Add('Unknown (Cleanup candidate)') }
 
         $lastChange = Format-AuditTimestamp -Value (Get-AuditorRowValue -Row $c -Name 'LastChangeTime')
         if (-not $lastChange -and $SettingsMap.ContainsKey($id)) {
@@ -1328,7 +1372,7 @@ function New-CollectionAuditData {
             $lastActivity = Format-AuditTimestamp -Value $c.LastMemberChangeTime
         }
         $windowCount = if ($windowsMap.ContainsKey($id)) { @($windowsMap[$id]).Count } else { 0 }
-        if ($windowCount -gt 0) { $flags.Add('MaintenanceWindow') }
+        if ($windowCount -gt 0) { $flags.Add('Maintenance windows') }
         $limitText = if (-not [string]::IsNullOrWhiteSpace([string]$c.LimitToCollectionName)) {
             [string]$c.LimitToCollectionName
         }
@@ -1369,6 +1413,8 @@ function New-CollectionAuditData {
                 NoAdminRefs = $noAdminRefs
                 LooksOrphaned = $looksOrphaned
                 FlagsText = ($flags -join ', ')
+                FlagsToolTip = $(Get-AuditorFlagToolTip -Flags $flags.ToArray())
+                RefreshTypeToolTip = $(Get-AuditorRefreshToolTip -RefreshType ([int]$c.RefreshTypeCode))
             })
     }
 
@@ -1431,6 +1477,8 @@ function Read-FullCollectionAudit {
         MaintenanceWindowsAvailable = ([bool]$windows.Available)
         SettingsMap = $settings.Map
         SettingsAvailable = ([bool]$settings.Available)
+        DeploymentsAvailable = ([bool]$deploys.Available)
+        AdminAssignmentsAvailable = ([bool]$admins.Available)
     }
     $audit = New-CollectionAuditData @auditParams
 
@@ -1721,7 +1769,7 @@ function Invoke-CollectionDeletePlan {
             $dryRunCount++
             $item.Status = 'DryRun'
             if ($StripAdminScopes -and $item.AdminCount -gt 0) {
-                Write-AuditorLog ('DRY RUN: Would strip {0} admin scope assignment(s) from {1} ({2}): {3}' -f $item.AdminCount, $item.Name, $item.CollectionID, $item.AdminSummary)
+                Write-AuditorLog ('DRY RUN: Would remove collection from {0} administrative user(s): {1} ({2}). Administrative users: {3}' -f $item.AdminCount, $item.Name, $item.CollectionID, $item.AdminSummary)
             }
             if ($item.DeploymentCount -gt 0) {
                 Write-AuditorLog ('DRY RUN: Deleting {0} ({1}) would also remove {2} deployment(s): {3}' -f $item.Name, $item.CollectionID, $item.DeploymentCount, $item.DeploymentSummary)
@@ -1767,11 +1815,11 @@ function Invoke-CollectionDeletePlan {
                         }
                         [void]$strippedPairs.Add($pairKey)
                         $adminsStripped++
-                        Write-AuditorLog ('Stripped admin {0} from {1} ({2}).' -f $adminLabel, $item.Name, $id)
+                        Write-AuditorLog ('Removed collection {1} ({2}) from administrative user {0}.' -f $adminLabel, $item.Name, $id)
                     }
                     catch {
                         $adminStripFailed++
-                        Write-AuditorLog ('WARNING: Failed to strip admin {0} from {1} ({2}): {3}' -f $adminLabel, $item.Name, $id, (Get-AuditorExceptionMessage -Exception $_.Exception))
+                        Write-AuditorLog ('WARNING: Failed to remove collection {1} ({2}) from administrative user {0}: {3}' -f $adminLabel, $item.Name, $id, (Get-AuditorExceptionMessage -Exception $_.Exception))
                     }
                 }
             }
@@ -1865,7 +1913,7 @@ function Export-AuditCsv {
         if ([string]$exportRow.Flags -match 'Unknown \(References\)') {
             $exportRow.NotReferencedByCollections = 'Unknown'
         }
-        if ([string]$exportRow.Flags -match 'Unknown \(Orphaned\)') {
+        if ([string]$exportRow.Flags -match 'Unknown \(Cleanup candidate\)') {
             $exportRow.LooksOrphaned = 'Unknown'
         }
     }
@@ -2255,6 +2303,8 @@ public class CollectionAuditorRow : INotifyPropertyChanged {
     public bool NoAdminRefs { get; set; }
     public bool LooksOrphaned { get; set; }
     public string FlagsText { get; set; }
+    public string FlagsToolTip { get; set; }
+    public string RefreshTypeToolTip { get; set; }
     public event PropertyChangedEventHandler PropertyChanged;
 }
 
@@ -2372,6 +2422,8 @@ function ConvertTo-AuditorRowList {
         $item.NoAdminRefs = [bool]$r.NoAdminRefs
         $item.LooksOrphaned = [bool]$r.LooksOrphaned
         $item.FlagsText = [string]$r.FlagsText
+        $item.FlagsToolTip = Get-AuditorText $r 'FlagsToolTip'
+        $item.RefreshTypeToolTip = Get-AuditorText $r 'RefreshTypeToolTip'
         $list.Add($item)
     }
     return , $list
@@ -2521,20 +2573,20 @@ function Get-AuditorSessionConnection {
 function Update-AuditBanner {
     if ($null -eq $script:auditData) {
         $ui.TxtAuditSummary.Text = 'Load a site database to audit collections.'
-        $ui.TxtIncrementalSummary.Text = 'Incremental: 0 / 200 recommended max'
+        $ui.TxtIncrementalSummary.Text = 'Incremental updates: 0 / 200 recommended max'
         return
     }
     $total = @($script:auditData.Rows).Count
     $shown = if ($null -ne $script:auditView) { @($script:auditView).Count } else { $total }
     $checked = @($script:auditData.Rows | Where-Object { $_.Selected }).Count
-    $ui.TxtAuditSummary.Text = ('Showing {0} of {1} collections | {2} orphaned | {3} checked' -f $shown, $total, $script:auditData.OrphanedCount, $checked)
+    $ui.TxtAuditSummary.Text = ('Showing {0} of {1} collections | {2} cleanup candidates | {3} checked' -f $shown, $total, $script:auditData.OrphanedCount, $checked)
     $auditWarnings = [string](Get-AuditorRowValue -Row $script:auditData -Name 'Warnings')
     if ($auditWarnings) {
         $ui.TxtAuditSummary.Text += ' | WARNING: ' + $auditWarnings
     }
 
     $inc = [int]$script:auditData.IncrementalCount
-    $ui.TxtIncrementalSummary.Text = ('Incremental: {0} / 200 recommended max (Microsoft Learn)' -f $inc)
+    $ui.TxtIncrementalSummary.Text = ('Incremental updates: {0} / 200 recommended max (Microsoft Learn)' -f $inc)
     if ($inc -gt 200) {
         $ui.BorderIncrementalBanner.Background = '#FFF4E5'
         $ui.BorderIncrementalBanner.BorderBrush = '#D97706'
@@ -3075,7 +3127,7 @@ function Complete-UiWork {
                 Show-SelectedCollectionDetails
                 $elapsed = $state.Watch.Elapsed.TotalSeconds
                 Set-UiStatus -Text ('Loaded {0} collections in {1:N1} s.' -f $script:auditRows.Count, $elapsed)
-                Write-UiLog ('Loaded {0} collections ({1} incremental, {2} orphaned) in {3:N1} s.' -f $script:auditRows.Count, $script:auditData.IncrementalCount, $script:auditData.OrphanedCount, $elapsed)
+                Write-UiLog ('Loaded {0} collections ({1} with incremental updates, {2} cleanup candidates) in {3:N1} s.' -f $script:auditRows.Count, $script:auditData.IncrementalCount, $script:auditData.OrphanedCount, $elapsed)
             }
             'Delete' {
                 $summary = $state.Result
@@ -3302,7 +3354,7 @@ $ui.BtnDeleteChecked.Add_Click({
             ('Collections to delete          : {0}' -f $deletable.Count),
             ('Auto-added collections using this as limiting collection or in include/exclude membership rules: {0}' -f $autoAdded.Count),
             ('Blocked / skipped              : {0}' -f $blocked.Count),
-            ('Admin scope assignments to strip: {0}' -f $adminCount),
+            ('Administrative users to remove the collections from: {0}' -f $adminCount),
             ('Targeted deployments removed   : {0}' -f $deployCount),
             ('Maintenance windows removed    : {0}' -f $windowCount),
             ('Collections with warnings      : {0} (see Delete Plan)' -f $warningCount),
