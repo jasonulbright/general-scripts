@@ -3312,6 +3312,16 @@ $xamlPath = $PSScriptRoot.TrimEnd('\') + '\CollectionAuditorWindow.xaml'
 $reader = New-Object -TypeName 'System.Xml.XmlNodeReader' -ArgumentList @($xmlWindow)
 $window = [System.Windows.Markup.XamlReader]::Load($reader)
 
+function Initialize-AuditorWindowSize {
+    param([Parameter(Mandatory)]$TargetWindow)
+    $area = [System.Windows.SystemParameters]::WorkArea
+    if ($area.Width -le 0 -or $area.Height -le 0) { return }
+    if ($TargetWindow.MinWidth -gt $area.Width) { $TargetWindow.MinWidth = $area.Width }
+    if ($TargetWindow.MinHeight -gt $area.Height) { $TargetWindow.MinHeight = $area.Height }
+    if ($TargetWindow.Width -gt $area.Width) { $TargetWindow.Width = $area.Width }
+    if ($TargetWindow.Height -gt $area.Height) { $TargetWindow.Height = $area.Height }
+}
+
 $ui = @{}
 foreach ($name in @(
         'BarProgress', 'TxtStatus', 'TxtSiteCode', 'TxtSqlServer', 'TxtDatabase', 'TxtProvider',
@@ -4126,20 +4136,20 @@ function Show-AuditorRefreshRemovalPreview {
         $previewXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Remove incremental updates" Width="1100" Height="550"
+        Title="Remove incremental updates" Width="1100" Height="550" MinWidth="760" MinHeight="380"
         WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13">
   <DockPanel Margin="10">
     <TextBlock x:Name="TxtPreview" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,8"/>
-    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+    <WrapPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
       <Button x:Name="BtnApply" MinWidth="90" Padding="10,4" Margin="0,0,6,0"/>
       <Button x:Name="BtnCancelPreview" Content="Cancel" IsCancel="True" MinWidth="90" Padding="10,4"/>
-    </StackPanel>
-    <DataGrid x:Name="GridPreview" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False">
+    </WrapPanel>
+    <DataGrid x:Name="GridPreview" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" FrozenColumnCount="2">
       <DataGrid.Columns>
-        <DataGridTextColumn Header="Collection ID" Binding="{Binding CollectionID}" Width="110"/>
-        <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
-        <DataGridTextColumn Header="Current refresh type" Binding="{Binding CurrentRefreshTypeText}" Width="250"/>
-        <DataGridTextColumn Header="Resulting refresh type" Binding="{Binding ResultingRefreshType}" Width="320"/>
+        <DataGridTextColumn Header="Collection ID" Binding="{Binding CollectionID}" Width="110" MinWidth="110"/>
+        <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*" MinWidth="280"/>
+        <DataGridTextColumn Header="Current refresh type" Binding="{Binding CurrentRefreshTypeText}" Width="250" MinWidth="250"/>
+        <DataGridTextColumn Header="Resulting refresh type" Binding="{Binding ResultingRefreshType}" Width="320" MinWidth="320"/>
       </DataGrid.Columns>
     </DataGrid>
   </DockPanel>
@@ -4148,6 +4158,7 @@ function Show-AuditorRefreshRemovalPreview {
         $dialog = [System.Windows.Markup.XamlReader]::Parse($previewXaml)
         $dialog.Owner = $window
         $dialog.Title = $action
+        Initialize-AuditorWindowSize -TargetWindow $dialog
         $mode = if ($dryRun) { 'DRY RUN (no changes will be made)' } else { 'LIVE (changes via ConfigMgr provider)' }
         $previewPattern = if ($Scheduled) { '{0}. Device and user collections to change: {1}. Skipped: {2} (see Log tab).' } else { '{0}. Device collections to change: {1}. Skipped: {2} (see Log tab).' }
         $dialog.FindName('TxtPreview').Text = ($previewPattern -f $mode, @($plan.Changes).Count, @($plan.Skipped).Count)
@@ -4430,4 +4441,5 @@ $window.Add_Closing({
         if ($null -ne $script:work) { Stop-UiWork }
     })
 
+Initialize-AuditorWindowSize -TargetWindow $window
 [void]$window.ShowDialog()
