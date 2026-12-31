@@ -100,6 +100,9 @@
                         <CheckBox x:Name="ChkIncludeExternal" IsChecked="False" ToolTip="Starting in version 2203, when you delete a collection, you can review and delete its dependent collections at the same time. Dependent collections are collections that the current collection limits, or that refer to the current collection using include or exclude rules. When checked, the delete plan also includes those collections and the collections that refer to them. Built-in collections are never added.">
                             <TextBlock Text="Also delete collections that use these as limiting collection or reference them in include/exclude membership rules" TextWrapping="Wrap" />
                         </CheckBox>
+                        <CheckBox x:Name="ChkRemoveMembershipRules" IsChecked="False" ToolTip="Remove an include membership rule from a device or user collection. Remove an exclude membership rule from a device or user collection. When you remove an exclude membership rule from a collection, resources may become members of the collection. This action can cause any software or configuration deployment to apply to resources in the previously excluded collection. When checked, removes the collections being deleted from the include and exclude membership rules of collections outside the delete plan, leaving those collections in place. Limiting collection references still block deletion.">
+                            <TextBlock Text="Remove from include/exclude membership rules of referencing collections" TextWrapping="Wrap" />
+                        </CheckBox>
                         <CheckBox x:Name="ChkDryRun" Content="Dry run (no changes made)" IsChecked="True" ToolTip="Shows what would happen and makes no changes. Uncheck it only after reviewing the delete plan. Deleting in live mode uses the Configuration Manager cmdlets and deletes collections." />
                         <WrapPanel Margin="0,6,0,0">
                             <Button x:Name="BtnPreviewDelete" Content="Preview Delete Plan" ToolTip="Review the list of collections and any software deployments that the site will also remove. This button builds the delete plan for the checked collections and shows blockers, maintenance window warnings, and deletion order. It makes no changes." />
@@ -538,6 +541,14 @@
                                 <DataGridTextColumn.HeaderStyle>
                                     <Style TargetType="{x:Type DataGridColumnHeader}">
                                         <Setter Property="ToolTip" Value="When you delete a collection, you can review the list of collections and any software deployments that the site will also remove." />
+                                        <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+                                    </Style>
+                                </DataGridTextColumn.HeaderStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Membership Rules to Remove" Binding="{Binding MembershipRuleRemovalsText}" Width="320">
+                                <DataGridTextColumn.HeaderStyle>
+                                    <Style TargetType="{x:Type DataGridColumnHeader}">
+                                        <Setter Property="ToolTip" Value="Include membership rules and exclude membership rules that will be removed from collections outside the delete plan." />
                                         <Setter Property="ToolTipService.ShowDuration" Value="60000" />
                                     </Style>
                                 </DataGridTextColumn.HeaderStyle>

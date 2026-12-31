@@ -128,6 +128,18 @@ All changes run in the background worker against the `"$($SiteCode):\"` drive us
 1. **Remove collection from administrative users** (checked by default): calls `Remove-CMCollectionFromAdministrativeUser -CollectionId <ID> -UserName <LogonName> -Force` (or `-UserId <AdminID>` when no logon name is present) for each unique admin scoped to a collection being deleted.
 2. **Delete collections**: calls `Remove-CMCollection -Id <ID> -Force` one collection at a time, per Microsoft Learn guidance ([How to Delete a Collection](https://learn.microsoft.com/en-us/intune/configmgr/develop/core/clients/collections/how-to-delete-a-collection)). Deleting a collection in ConfigMgr also removes deployments targeted to that collection; those deployments are listed in the Delete Plan, the confirmation dialog, and the log.
 
+### Remove from include/exclude membership rules of referencing collections
+
+Off by default. When checked, an outside collection that refers to a collection being deleted in an include membership rule or exclude membership rule no longer blocks that deletion. The rule is removed from the outside collection, and the outside collection is kept. Microsoft Learn: "Use this cmdlet to remove an include membership rule from a device or user collection." "Use this cmdlet to remove an exclude membership rule from a device or user collection."
+
+- Device collections: `Remove-CMDeviceCollectionIncludeMembershipRule` and `Remove-CMDeviceCollectionExcludeMembershipRule`.
+- User collections: `Remove-CMUserCollectionIncludeMembershipRule` and `Remove-CMUserCollectionExcludeMembershipRule`.
+- An outside collection that uses the collection as its limiting collection still blocks deletion, unless **Also delete collections that use these as limiting collection or reference them in include/exclude membership rules** is checked. When both options are checked, that option adds only collections that use a target as their limiting collection.
+- Outside built-in collections, and outside collections whose collection type is unknown, still block deletion.
+- Removing an exclude membership rule is listed as a warning, naming the outside collection, when the collection being deleted has members or its member count is unknown. Microsoft Learn: "When you remove an exclude membership rule from a collection, resources may become members of the collection. This action can cause any software or configuration deployment to apply to resources in the previously excluded collection." Exclude membership rules for collections with 0 members, and all include membership rules, are listed as rule removals without a warning.
+- Order: remove membership rules, remove collections from administrative users, delete collections. If a membership rule cannot be removed, the collection is blocked and is not deleted.
+- Dry run logs each membership rule that would be removed. The Delete Plan grid and its CSV export list the rules in **Membership Rules to Remove** / `MembershipRulesToRemove`.
+
 ### Safety rules and deletion order
 
 - **Dry run is on by default.** Uncheck **Dry run (no changes made)** only after reviewing the **Delete Plan / Results** tab.
@@ -141,7 +153,7 @@ All changes run in the background worker against the `"$($SiteCode):\"` drive us
 ## Export
 
 - **Export Audit CSV** writes the currently filtered audit grid to UTF-8 CSV.
-- **Export Plan / Results CSV** writes the current delete plan or execution results to UTF-8 CSV.
+- **Export Plan / Results CSV** writes the current delete plan or execution results to UTF-8 CSV, including `MembershipRulesToRemove`.
 
 ## Tooltip sources
 
@@ -162,6 +174,7 @@ All changes run in the background worker against the `"$($SiteCode):\"` drive us
 | Select None | None |
 |  | [Remove-CMCollectionFromAdministrativeUser](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmcollectionfromadministrativeuser)<br>[Configure role-based administration](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/deploy/configure/configure-role-based-administration) |
 |  | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections)<br>[Collection evaluation](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/collection-evaluation) |
+| Remove from include/exclude membership rules of referencing collections; GridPlan: Membership Rules to Remove | [Remove-CMDeviceCollectionIncludeMembershipRule](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmdevicecollectionincludemembershiprule)<br>[Remove-CMDeviceCollectionExcludeMembershipRule](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmdevicecollectionexcludemembershiprule)<br>[Remove-CMUserCollectionIncludeMembershipRule](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmusercollectionincludemembershiprule)<br>[Remove-CMUserCollectionExcludeMembershipRule](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmusercollectionexcludemembershiprule) |
 | Dry run (no changes made) | None |
 | Preview Delete Plan | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
 | Delete Checked | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections)<br>[Remove-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmcollection) |

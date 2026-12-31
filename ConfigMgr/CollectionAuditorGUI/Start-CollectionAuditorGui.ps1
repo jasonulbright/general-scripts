@@ -1507,7 +1507,8 @@ function New-CollectionDeletePlan {
         [Parameter(Mandatory)]$AuditData,
         [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$SelectedIds,
         [switch]$IncludeExternalDependents,
-        [switch]$StripAdminScopes
+        [switch]$StripAdminScopes,
+        [switch]$RemoveMembershipRules
     )
     $rowById = @{}
     foreach ($row in @($AuditData.Rows)) {
@@ -1532,6 +1533,7 @@ function New-CollectionDeletePlan {
             $current = $queue.Dequeue()
             if (-not $AuditData.DependentsBySource.ContainsKey($current)) { continue }
             foreach ($dep in @($AuditData.DependentsBySource[$current])) {
+                if ($RemoveMembershipRules -and [int]$dep.RelationshipType -in @(2, 3)) { continue }
                 $depId = [string]$dep.DependentCollectionID
                 if ($depId.StartsWith('SMS', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
                 if ($rowById.ContainsKey($depId) -and $rowById[$depId].IsBuiltIn) { continue }
@@ -1558,6 +1560,15 @@ function New-CollectionDeletePlan {
             foreach ($dep in @($AuditData.DependentsBySource[$id])) {
                 $depId = [string]$dep.DependentCollectionID
                 if (-not $targetSet.Contains($depId)) {
+                    if ($RemoveMembershipRules -and [int]$dep.RelationshipType -in @(2, 3)) {
+                        if ($rowById.ContainsKey($depId)) {
+                            $outside = $rowById[$depId]
+                            $outsideType = Get-AuditorText $outside 'CollectionType'
+                            if (-not $outside.IsBuiltIn -and -not $depId.StartsWith('SMS', [System.StringComparison]::OrdinalIgnoreCase) -and $outsideType -in @('Device', 'User')) {
+                                if ((Get-AuditorText $outside 'UnknownFields') -notmatch 'CollectionID') { continue }
+                            }
+                        }
+                    }
                     $blockers.Add(('Referenced by collection outside plan: {0} ({1}) [{2}]' -f $dep.DependentCollectionName, $depId, $dep.RelationshipTypeText))
                 }
             }
@@ -1705,6 +1716,50 @@ function New-CollectionDeletePlan {
             $adminSummary = 'Unavailable'
         }
 
+        $ruleRemovals = New-Object 'System.Collections.Generic.List[object]'
+        $referencingInPlan = New-Object 'System.Collections.Generic.List[string]'
+        if ($RemoveMembershipRules -and $AuditData.DependentsBySource.ContainsKey($id)) {
+            $seenRules = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($dep in @($AuditData.DependentsBySource[$id])) {
+                $depId = [string]$dep.DependentCollectionID
+                if ($targetSet.Contains($depId)) {
+                    if (-not $referencingInPlan.Contains($depId)) { $referencingInPlan.Add($depId) }
+                    continue
+                }
+                $ruleType = [int]$dep.RelationshipType
+                if (-not $canDelete -or $ruleType -notin @(2, 3)) { continue }
+                if (-not $seenRules.Add($depId + '|' + $ruleType)) { continue }
+                $outside = $rowById[$depId]
+                $outsideType = [string]$outside.CollectionType
+                $kind = if ($ruleType -eq 2) { 'Include' } else { 'Exclude' }
+                $command = 'Remove-CM' + $outsideType + 'Collection' + $kind + 'MembershipRule'
+                $description = ('Remove {0} membership rule for {1} ({2}) from {3} ({4})' -f $kind.ToLowerInvariant(), $row.Name, $id, $outside.Name, $depId)
+                $warn = $false
+                if ($ruleType -eq 3) {
+                    $memberValue = Get-AuditorRowValue -Row $row -Name 'MemberCount'
+                    $memberNumber = 0
+                    $memberKnown = ($null -ne $memberValue -and [int]::TryParse([string]$memberValue, [ref]$memberNumber))
+                    $rowUnknown = (Get-AuditorText $row 'UnknownFields') -split ', '
+                    if (-not $memberKnown -or $memberNumber -ne 0 -or $rowUnknown -contains 'MemberCount') {
+                        $warn = $true
+                        $planWarnings.Add(('Warning: {0}. When you remove an exclude membership rule from a collection, resources may become members of the collection. This action can cause any software or configuration deployment to apply to resources in the previously excluded collection.' -f $description))
+                    }
+                }
+                $ruleRemovals.Add([pscustomobject]@{
+                        CollectionID = $depId
+                        CollectionName = [string]$outside.Name
+                        ReferencedCollectionID = $id
+                        RelationshipType = $ruleType
+                        Command = $command
+                        Description = $description
+                        IsWarning = $warn
+                        Status = 'Planned'
+                        Error = ''
+                    })
+            }
+        }
+        $ruleTexts = @($ruleRemovals | ForEach-Object { $_.Description })
+
         $sourceLabel = if ($selectedSet.Contains($id)) { 'Selected' } else { 'Auto-added referencing collection' }
         $plan.Add([pscustomobject]@{
                 Order = if ($canDelete) { $order } else { 0 }
@@ -1723,11 +1778,104 @@ function New-CollectionDeletePlan {
                 BlockersText = ($blockersById[$id] -join '; ')
                 Warnings = ($planWarnings -join '; ')
                 MaintenanceWindowCount = $windowCount
+                MembershipRuleRemovals = $ruleRemovals.ToArray()
+                MembershipRuleRemovalsText = ($ruleTexts -join '; ')
+                ReferencingCollectionIDs = $referencingInPlan.ToArray()
                 Status = if ($canDelete) { 'Ready' } else { 'Blocked' }
             })
     }
 
     return $plan.ToArray()
+}
+
+function Get-AuditorPlanRuleRemoval {
+    param($Item)
+    $value = Get-AuditorRowValue -Row $Item -Name 'MembershipRuleRemovals'
+    if ($null -ne $value) {
+        foreach ($rule in $value) {
+            if ($null -ne $rule) { $rule }
+        }
+    }
+}
+
+function ConvertTo-AuditorRuleRemovalText {
+    param($Item)
+    $texts = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($rule in @(Get-AuditorPlanRuleRemoval -Item $Item)) {
+        if ($null -eq $rule) { continue }
+        $text = [string]$rule.Description + ' [' + [string]$rule.Status
+        if ($rule.Error) { $text += ': ' + [string]$rule.Error }
+        $texts.Add($text + ']')
+    }
+    $Item.MembershipRuleRemovalsText = ($texts -join '; ')
+}
+
+function Invoke-AuditorRuleBlock {
+    param($Item, [string]$Reason)
+    $Item.CanDelete = $false
+    $Item.Status = 'Blocked'
+    $existing = @(@($Item.Blockers) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    $Item.Blockers = [string[]]@($existing + $Reason)
+    $Item.BlockersText = ($Item.Blockers -join '; ')
+    foreach ($rule in @(Get-AuditorPlanRuleRemoval -Item $Item)) {
+        if ($null -ne $rule -and $rule.Status -eq 'Planned') { $rule.Status = 'Not removed' }
+    }
+    if ($null -ne (Get-AuditorRowValue -Row $Item -Name 'MembershipRuleRemovals')) {
+        ConvertTo-AuditorRuleRemovalText -Item $Item
+    }
+    Write-AuditorLog ('SKIP {0} ({1}): {2}' -f $Item.Name, $Item.CollectionID, $Reason)
+}
+
+function Invoke-AuditorRuleBlockPropagation {
+    param($Pending, $RuleBlocked)
+    $changed = $true
+    while ($changed) {
+        $changed = $false
+        foreach ($candidate in $Pending) {
+            $candidateId = [string]$candidate.CollectionID
+            if ($RuleBlocked.Contains($candidateId)) { continue }
+            $refs = Get-AuditorRowValue -Row $candidate -Name 'ReferencingCollectionIDs'
+            if ($null -eq $refs) { continue }
+            foreach ($refId in @($refs)) {
+                if ($RuleBlocked.Contains([string]$refId)) {
+                    [void]$RuleBlocked.Add($candidateId)
+                    Invoke-AuditorRuleBlock -Item $candidate -Reason ('Referenced by blocked collection {0}; membership rule removal did not complete' -f $refId)
+                    $changed = $true
+                    break
+                }
+            }
+        }
+    }
+}
+
+function Invoke-AuditorPlanAdminRemoval {
+    param($Item, [switch]$StripAdminScopes, $StrippedPairs, $Counts)
+    $id = [string]$Item.CollectionID
+        if ($StripAdminScopes -and $Item.AdminCount -gt 0) {
+            foreach ($admin in @($Item.AdminUsers)) {
+                $adminLabel = if (-not [string]::IsNullOrWhiteSpace([string]$admin.LogonName)) { [string]$admin.LogonName } else { 'AdminID ' + [string]$admin.AdminID }
+                $pairKey = $id + '|' + $adminLabel
+                if ($StrippedPairs.Contains($pairKey)) { continue }
+                try {
+                    Write-AuditorLog -Stage -Message ('Removing collection {0} from admin {1}.' -f $id, $adminLabel)
+                    if (-not [string]::IsNullOrWhiteSpace([string]$admin.LogonName)) {
+                        Remove-CMCollectionFromAdministrativeUser -CollectionId $id -UserName ([string]$admin.LogonName) -Force -ErrorAction Stop
+                    }
+                    else {
+                        Remove-CMCollectionFromAdministrativeUser -CollectionId $id -UserId ([int]$admin.AdminID) -Force -ErrorAction Stop
+                    }
+                    [void]$StrippedPairs.Add($pairKey)
+                    $Counts.Removed++
+                    Write-AuditorLog ('Removed collection {1} ({2}) from administrative user {0}.' -f $adminLabel, $Item.Name, $id)
+                }
+                catch {
+                    $Counts.Failed++
+                    Write-AuditorLog ('WARNING: Failed to remove collection {1} ({2}) from administrative user {0}: {3}' -f $adminLabel, $Item.Name, $id, (Get-AuditorExceptionMessage -Exception $_.Exception))
+                }
+            }
+        }
+
+
 }
 
 function Invoke-CollectionDeletePlan {
@@ -1766,6 +1914,15 @@ function Invoke-CollectionDeletePlan {
 
     if ($DryRun) {
         foreach ($item in $pending) {
+            foreach ($rule in @(Get-AuditorPlanRuleRemoval -Item $item)) {
+                if ($null -eq $rule) { continue }
+                $rule.Status = 'DryRun'
+                $parameter = if ([int]$rule.RelationshipType -eq 2) { 'IncludeCollectionId' } else { 'ExcludeCollectionId' }
+                Write-AuditorLog ('DRY RUN: Would {0}. {1} -CollectionId {2} -{3} {4} -Force' -f ($rule.Description.Substring(0, 1).ToLowerInvariant() + $rule.Description.Substring(1)), $rule.Command, $rule.CollectionID, $parameter, $rule.ReferencedCollectionID)
+            }
+            if (@(Get-AuditorPlanRuleRemoval -Item $item).Count -gt 0) { ConvertTo-AuditorRuleRemovalText -Item $item }
+        }
+        foreach ($item in $pending) {
             $dryRunCount++
             $item.Status = 'DryRun'
             if ($StripAdminScopes -and $item.AdminCount -gt 0) {
@@ -1790,7 +1947,72 @@ function Invoke-CollectionDeletePlan {
         }
     }
 
+    $hasRuleRemovals = $false
+    foreach ($item in $pending) {
+        if (@(Get-AuditorPlanRuleRemoval -Item $item).Count -gt 0) { $hasRuleRemovals = $true }
+    }
+    if ($hasRuleRemovals) {
+        $ruleBlocked = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+
+        foreach ($item in $pending) {
+            Invoke-AuditorRuleBlockPropagation -Pending $pending -RuleBlocked $ruleBlocked
+            $id = [string]$item.CollectionID
+            if ($ruleBlocked.Contains($id)) { continue }
+            $itemRuleFailed = $false
+            foreach ($rule in @(Get-AuditorPlanRuleRemoval -Item $item)) {
+                if ($null -eq $rule) { continue }
+                try {
+                    Write-AuditorLog -Stage -Message ([string]$rule.Description + '.')
+                    switch -CaseSensitive ([string]$rule.Command) {
+                        'Remove-CMDeviceCollectionIncludeMembershipRule' {
+                            Remove-CMDeviceCollectionIncludeMembershipRule -CollectionId ([string]$rule.CollectionID) -IncludeCollectionId $id -Force -ErrorAction Stop
+                        }
+                        'Remove-CMDeviceCollectionExcludeMembershipRule' {
+                            Remove-CMDeviceCollectionExcludeMembershipRule -CollectionId ([string]$rule.CollectionID) -ExcludeCollectionId $id -Force -ErrorAction Stop
+                        }
+                        'Remove-CMUserCollectionIncludeMembershipRule' {
+                            Remove-CMUserCollectionIncludeMembershipRule -CollectionId ([string]$rule.CollectionID) -IncludeCollectionId $id -Force -ErrorAction Stop
+                        }
+                        'Remove-CMUserCollectionExcludeMembershipRule' {
+                            Remove-CMUserCollectionExcludeMembershipRule -CollectionId ([string]$rule.CollectionID) -ExcludeCollectionId $id -Force -ErrorAction Stop
+                        }
+                        default { throw ('Unknown membership rule command: {0}' -f $rule.Command) }
+                    }
+                    $rule.Status = 'Removed'
+                    Write-AuditorLog ('Removed: {0}.' -f $rule.Description)
+                }
+                catch {
+                    $itemRuleFailed = $true
+                    $rule.Status = 'Failed'
+                    $rule.Error = Get-AuditorExceptionMessage -Exception $_.Exception
+                    Write-AuditorLog ('ERROR: Failed to {0}: {1}' -f ($rule.Description.Substring(0, 1).ToLowerInvariant() + $rule.Description.Substring(1)), $rule.Error)
+                }
+            }
+            if ($itemRuleFailed) {
+                [void]$ruleBlocked.Add($id)
+                Invoke-AuditorRuleBlock -Item $item -Reason 'Failed to remove one or more membership rules from referencing collections'
+            }
+            elseif (@(Get-AuditorPlanRuleRemoval -Item $item).Count -gt 0) {
+                ConvertTo-AuditorRuleRemovalText -Item $item
+            }
+        }
+        Invoke-AuditorRuleBlockPropagation -Pending $pending -RuleBlocked $ruleBlocked
+        $remaining = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($item in $pending) {
+            if ($ruleBlocked.Contains([string]$item.CollectionID)) { $blocked++ }
+            else { $remaining.Add($item) }
+        }
+        $pending = $remaining
+    }
+
     $strippedPairs = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+
+    $adminCounts = @{ Removed = 0; Failed = 0 }
+    if ($hasRuleRemovals) {
+        foreach ($item in $pending) {
+            Invoke-AuditorPlanAdminRemoval -Item $item -StripAdminScopes:$StripAdminScopes -StrippedPairs $strippedPairs -Counts $adminCounts
+        }
+    }
 
     for ($round = 1; $round -le $MaxRounds -and $pending.Count -gt 0; $round++) {
         $roundsUsed = $round
@@ -1800,28 +2022,8 @@ function Invoke-CollectionDeletePlan {
 
         foreach ($item in $pending) {
             $id = [string]$item.CollectionID
-            if ($StripAdminScopes -and $item.AdminCount -gt 0) {
-                foreach ($admin in @($item.AdminUsers)) {
-                    $adminLabel = if (-not [string]::IsNullOrWhiteSpace([string]$admin.LogonName)) { [string]$admin.LogonName } else { 'AdminID ' + [string]$admin.AdminID }
-                    $pairKey = $id + '|' + $adminLabel
-                    if ($strippedPairs.Contains($pairKey)) { continue }
-                    try {
-                        Write-AuditorLog -Stage -Message ('Removing collection {0} from admin {1}.' -f $id, $adminLabel)
-                        if (-not [string]::IsNullOrWhiteSpace([string]$admin.LogonName)) {
-                            Remove-CMCollectionFromAdministrativeUser -CollectionId $id -UserName ([string]$admin.LogonName) -Force -ErrorAction Stop
-                        }
-                        else {
-                            Remove-CMCollectionFromAdministrativeUser -CollectionId $id -UserId ([int]$admin.AdminID) -Force -ErrorAction Stop
-                        }
-                        [void]$strippedPairs.Add($pairKey)
-                        $adminsStripped++
-                        Write-AuditorLog ('Removed collection {1} ({2}) from administrative user {0}.' -f $adminLabel, $item.Name, $id)
-                    }
-                    catch {
-                        $adminStripFailed++
-                        Write-AuditorLog ('WARNING: Failed to remove collection {1} ({2}) from administrative user {0}: {3}' -f $adminLabel, $item.Name, $id, (Get-AuditorExceptionMessage -Exception $_.Exception))
-                    }
-                }
+            if (-not $hasRuleRemovals) {
+                Invoke-AuditorPlanAdminRemoval -Item $item -StripAdminScopes:$StripAdminScopes -StrippedPairs $strippedPairs -Counts $adminCounts
             }
 
             if ($item.DeploymentCount -gt 0) {
@@ -1853,6 +2055,8 @@ function Invoke-CollectionDeletePlan {
     }
 
     $failed = $pending.Count
+    $adminsStripped = $adminCounts.Removed
+    $adminStripFailed = $adminCounts.Failed
     Write-AuditorLog ('Delete summary: Deleted={0}, AdminsStripped={1}, AdminStripFailed={2}, DeploymentsRemoved={3}, Blocked={4}, Failed={5}, Rounds={6}.' -f $deleted, $adminsStripped, $adminStripFailed, $deploymentsRemoved, $blocked, $failed, $roundsUsed)
 
     return [pscustomobject]@{
@@ -1941,6 +2145,7 @@ function Export-DeletePlanCsv {
                 Blockers = $_.BlockersText
                 Warnings = [string](Get-AuditorRowValue -Row $_ -Name 'Warnings')
                 MaintenanceWindowCount = Get-AuditorInt -Row $_ -Name 'MaintenanceWindowCount'
+                MembershipRulesToRemove = Get-AuditorText $_ 'MembershipRuleRemovalsText'
                 Status = $_.Status
             }
         })
@@ -2322,6 +2527,8 @@ public class CollectionAuditorPlanRow : INotifyPropertyChanged {
     public string DeploymentSummary { get; set; }
     public string BlockersText { get; set; }
     public string Warnings { get; set; }
+    public string MembershipRuleRemovalsText { get; set; }
+    public object[] MembershipRuleRemovals { get; set; }
     public int MaintenanceWindowCount { get; set; }
     public string Status {
         get { return _status; }
@@ -2449,6 +2656,8 @@ function ConvertTo-AuditorPlanRowList {
         $item.BlockersText = [string]$p.BlockersText
         $item.Warnings = [string](Get-AuditorRowValue -Row $p -Name 'Warnings')
         $item.MaintenanceWindowCount = Get-AuditorInt -Row $p -Name 'MaintenanceWindowCount'
+        $item.MembershipRuleRemovalsText = Get-AuditorText $p 'MembershipRuleRemovalsText'
+        $item.MembershipRuleRemovals = [object[]]@(Get-AuditorPlanRuleRemoval -Item $p)
         $item.Status = [string]$p.Status
         $item.AdminUsers = @($p.AdminUsers)
         $item.Deployments = @($p.Deployments)
@@ -2510,7 +2719,7 @@ foreach ($name in @(
         'ChkHideBuiltIn', 'ChkFilterEmpty', 'ChkFilterIncremental', 'ChkFilterNoDeployments',
         'ChkFilterNoDependents', 'ChkFilterNoAdmins', 'ChkFilterOrphaned',
         'BtnClearFilters', 'BtnSelectAll', 'BtnSelectNone', 'ChkSelectAllHeader',
-        'ChkStripAdmins', 'ChkIncludeExternal', 'ChkDryRun', 'BtnPreviewDelete', 'BtnDeleteChecked',
+        'ChkStripAdmins', 'ChkIncludeExternal', 'ChkRemoveMembershipRules', 'ChkDryRun', 'BtnPreviewDelete', 'BtnDeleteChecked',
         'BtnExportAudit', 'BtnExportPlan',
         'BorderIncrementalBanner', 'TxtAuditSummary', 'TxtIncrementalSummary',
         'GridAudit', 'TabBottom',
@@ -3297,6 +3506,7 @@ $ui.BtnPreviewDelete.Add_Click({
             SelectedIds = $ids
             IncludeExternalDependents = ([bool]$ui.ChkIncludeExternal.IsChecked)
             StripAdminScopes = ([bool]$ui.ChkStripAdmins.IsChecked)
+            RemoveMembershipRules = ([bool]$ui.ChkRemoveMembershipRules.IsChecked)
         }
         $script:currentPlan = @(New-CollectionDeletePlan @planParams)
         $script:currentPlan = ConvertTo-AuditorPlanRowList -Plan $script:currentPlan
@@ -3327,6 +3537,7 @@ $ui.BtnDeleteChecked.Add_Click({
         }
         $strip = [bool]$ui.ChkStripAdmins.IsChecked
         $includeExt = [bool]$ui.ChkIncludeExternal.IsChecked
+        $removeRules = [bool]$ui.ChkRemoveMembershipRules.IsChecked
         $dryRun = [bool]$ui.ChkDryRun.IsChecked
 
         $planParams = @{
@@ -3334,6 +3545,7 @@ $ui.BtnDeleteChecked.Add_Click({
             SelectedIds = $ids
             IncludeExternalDependents = $includeExt
             StripAdminScopes = $strip
+            RemoveMembershipRules = $removeRules
         }
         $plan = @(New-CollectionDeletePlan @planParams)
         $script:currentPlan = ConvertTo-AuditorPlanRowList -Plan $plan
@@ -3366,8 +3578,28 @@ $ui.BtnDeleteChecked.Add_Click({
             return
         }
 
+        $ruleConfirmLines = New-Object 'System.Collections.Generic.List[string]'
+        if ($removeRules) {
+            $includeRuleCount = 0
+            $excludeRuleCount = 0
+            $excludeWarningCount = 0
+            foreach ($item in $deletable) {
+                foreach ($rule in @(Get-AuditorPlanRuleRemoval -Item $item)) {
+                    if ($null -eq $rule) { continue }
+                    if ([int]$rule.RelationshipType -eq 2) { $includeRuleCount++ }
+                    if ([int]$rule.RelationshipType -eq 3) { $excludeRuleCount++ }
+                    if ($rule.IsWarning) { $excludeWarningCount++ }
+                }
+            }
+            $ruleConfirmLines.Add(('Include membership rules to remove: {0}' -f $includeRuleCount))
+            $ruleConfirmLines.Add(('Exclude membership rules to remove: {0}' -f $excludeRuleCount))
+            if ($excludeWarningCount -gt 0) {
+                $ruleConfirmLines.Add(('Warning: exclude membership rules to remove for collections with members or unknown member count: {0}' -f $excludeWarningCount))
+            }
+        }
+
         $modeText = if ($dryRun) { 'DRY RUN (no changes will be made)' } else { 'LIVE DELETE (permanent changes via ConfigMgr provider)' }
-        $prompt = @(
+        $promptLines = @(
             ('Mode: {0}' -f $modeText),
             '',
             ('Collections to delete          : {0}' -f $deletable.Count),
@@ -3376,10 +3608,12 @@ $ui.BtnDeleteChecked.Add_Click({
             ('Administrative users to remove the collections from: {0}' -f $adminCount),
             ('Targeted deployments removed   : {0}' -f $deployCount),
             ('Maintenance windows removed    : {0}' -f $windowCount),
-            ('Collections with warnings      : {0} (see Delete Plan)' -f $warningCount),
-            '',
-            'Proceed?'
-        ) -join [Environment]::NewLine
+            ('Collections with warnings      : {0} (see Delete Plan)' -f $warningCount)
+        )
+        foreach ($line in $ruleConfirmLines) { $promptLines += $line }
+        $promptLines += ''
+        $promptLines += 'Proceed?'
+        $prompt = $promptLines -join [Environment]::NewLine
 
         $icon = if ($dryRun -and $warningCount -eq 0) { [System.Windows.MessageBoxImage]::Information } else { [System.Windows.MessageBoxImage]::Warning }
         $answer = [System.Windows.MessageBox]::Show($prompt, 'Confirm Collection Delete', [System.Windows.MessageBoxButton]::YesNo, $icon)
