@@ -143,7 +143,7 @@ Off by default. When checked, an outside collection that refers to a collection 
 
 ### Safety rules and deletion order
 
-- **Dry run is on by default.** Uncheck **Dry run (no changes made)** only after reviewing the **Delete Plan / Results** tab.
+- **Dry run is on by default.** **Dry run for all actions (no changes made)** in the **Actions** section applies to Delete, **Remove incremental updates**, and **Remove scheduled updates**. Uncheck it only after reviewing the **Delete Plan / Results** tab or the preview for the update action.
 - **Built-in collections are always refused.** `v_Collections.IsBuiltIn` is the primary check; IDs starting with `SMS` remain protected as well.
 - **Maintenance windows produce a warning, not a blocker.** The delete plan, confirmation dialog, log, and plan CSV show maintenance windows defined on the collection.
 - **Missing include/exclude membership rule data blocks deletion.** If neither membership rule source can be read, the plan blocks deletion. If admin scope assignments cannot be read, deletion is blocked while **Remove collection from administrative users** is checked.
@@ -157,7 +157,7 @@ Off by default. When checked, an outside collection that refers to a collection 
 
 ## Remove incremental updates
 
-**Remove incremental updates** opens a preview of the checked collections showing each collection, its current refresh type, and its resulting refresh type.
+**Remove incremental updates** in the **Actions** section opens a preview of the checked collections showing each collection, its current refresh type, and its resulting refresh type.
 
 | Current refresh type | Resulting refresh type |
 |---|---|
@@ -170,7 +170,7 @@ The change uses [Set-CMCollection](https://learn.microsoft.com/en-us/powershell/
 
 ## Remove scheduled updates
 
-**Remove scheduled updates** opens a preview of the checked collections flagged **Scheduled full update without query or include/exclude rules**, showing each collection, its current refresh type, and its resulting refresh type.
+**Remove scheduled updates** in the **Actions** section opens a preview of the checked collections flagged **Scheduled full update without query or include/exclude rules**, showing each collection, its current refresh type, and its resulting refresh type.
 
 | Current refresh type | Resulting refresh type |
 |---|---|
@@ -213,7 +213,7 @@ Dry run logs the changes without making them. Errors are caught per collection, 
 | Remove incremental updates | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections)<br>[Set-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/set-cmcollection) |
 | Scheduled full update without query or include/exclude rules; Flag: Scheduled full update without query or include/exclude rules; selected collection details | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections) |
 | Remove scheduled updates | [How to create collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/create-collections)<br>[Set-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/set-cmcollection) |
-| Dry run (no changes made) | None |
+| Dry run for all actions (no changes made) | None |
 | Preview Delete Plan | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections) |
 | Delete Checked | [Manage collections](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/manage/collections/manage-collections)<br>[Remove-CMCollection](https://learn.microsoft.com/en-us/powershell/module/configurationmanager/remove-cmcollection) |
 | Export Audit CSV | None |
